@@ -74,6 +74,39 @@ fn an_empty_post_declares_zero_content_length() {
 }
 
 #[test]
+fn a_put_brings_its_body_and_length() {
+    let request = Request {
+        method: Method::Put,
+        target: "/api/0.6/changeset/create",
+        host: "example.com",
+        headers: &[("Content-Type", "text/xml")],
+        body: b"<osm/>",
+    };
+    let bytes = written(&request).expect("a request");
+    assert_eq!(
+        core::str::from_utf8(&bytes).expect("text"),
+        "PUT /api/0.6/changeset/create HTTP/1.1\r\nHost: example.com\r\nContent-Type: text/xml\r\n\
+         Content-Length: 6\r\n\r\n<osm/>"
+    );
+}
+
+#[test]
+fn an_empty_put_declares_zero_content_length() {
+    let request = Request {
+        method: Method::Put,
+        target: "/api/0.6/changeset/1/close",
+        host: "example.com",
+        headers: &[],
+        body: &[],
+    };
+    let bytes = written(&request).expect("a request");
+    assert_eq!(
+        core::str::from_utf8(&bytes).expect("text"),
+        "PUT /api/0.6/changeset/1/close HTTP/1.1\r\nHost: example.com\r\nContent-Length: 0\r\n\r\n"
+    );
+}
+
+#[test]
 fn an_empty_head_omits_content_length() {
     let request = Request {
         method: Method::Head,
@@ -231,7 +264,13 @@ fn a_method_carries_its_word_and_says_whether_an_answer_has_a_body() {
     assert_eq!(Method::Get.as_str(), "GET");
     assert_eq!(Method::Head.as_str(), "HEAD");
     assert_eq!(Method::Post.as_str(), "POST");
+    assert_eq!(Method::Put.as_str(), "PUT");
     assert!(Method::Get.expects_body());
     assert!(Method::Post.expects_body());
+    assert!(Method::Put.expects_body());
     assert!(!Method::Head.expects_body());
+    assert!(Method::Post.encloses_content());
+    assert!(Method::Put.encloses_content());
+    assert!(!Method::Get.encloses_content());
+    assert!(!Method::Head.encloses_content());
 }
