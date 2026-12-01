@@ -17,15 +17,19 @@
 //! so it cannot be an associated constant, and everything below the
 //! constants already took its modulus as an argument.
 //!
-//! Everything here serves signature verification, where the values are
-//! public: a key, a digest, and a signature are all on the wire. Its
-//! branches may therefore depend on values, and they do, in the final
-//! conditional subtraction and in the exponentiation. The constant-time
-//! work of this crate is [`mod@crate::x25519`].
+//! The operations without a suffix serve signature verification, where the
+//! values are public: a key, a digest, and a signature are all on the wire.
+//! Their branches depend on values, in the final conditional subtraction
+//! and in the exponentiation. The operations with the suffix `_secret`
+//! compute the same values with no branch and no index on an operand, for
+//! the P-384 key exchange of [`mod@crate::complete`] (D-199). The name is
+//! the only boundary: a caller that hands a secret to an operation without
+//! the suffix is wrong, and no check in the crate reports it.
 
 use core::marker::PhantomData;
 
-use crypto_bignum::{add_limbs, is_less, montgomery, subtract};
+use crypto_bignum::{add_limbs, is_less, montgomery, montgomery_secret, subtract};
+use crypto_ct::{Choice, ct_select_u64};
 
 /// The parameters of one modulus, over `N` limbs of sixty-four bits.
 pub trait Params<const N: usize>: Copy {
@@ -270,6 +274,108 @@ impl<P: Params<N>, const N: usize, const BYTES: usize> Element<P, N, BYTES> {
     #[must_use]
     pub fn is_zero(self) -> bool {
         self.limbs == [0; N]
+    }
+
+    /// The sum, for secret operands.
+    #[must_use]
+    pub fn add_secret(self, other: Element<P, N, BYTES>) -> Element<P, N, BYTES> {
+        let mut sum = self.limbs;
+        let carry = add_limbs(&mut sum, &other.limbs);
+        let mut difference = sum;
+        let borrow = subtract(&mut difference, &P::MODULUS);
+        // Reduce when the sum spilled past the top limb or is not below the modulus.
+        let reduce = !Choice::is_zero_u64(carry) | Choice::is_zero_u64(borrow);
+        Element::select(
+            reduce,
+            Element::from_montgomery(difference),
+            Element::from_montgomery(sum),
+        )
+    }
+
+    /// The difference, for secret operands.
+    #[must_use]
+    pub fn sub_secret(self, other: Element<P, N, BYTES>) -> Element<P, N, BYTES> {
+        let mut limbs = self.limbs;
+        let borrow = subtract(&mut limbs, &other.limbs);
+        let mask = (!Choice::is_zero_u64(borrow)).mask_u64();
+        let mut modulus = P::MODULUS;
+        for limb in &mut modulus {
+            *limb &= mask;
+        }
+        let _ = add_limbs(&mut limbs, &modulus);
+        Element::from_montgomery(limbs)
+    }
+
+    /// The product, for secret operands.
+    #[must_use]
+    pub fn mul_secret(self, other: Element<P, N, BYTES>) -> Element<P, N, BYTES> {
+        let mut limbs = [0u64; N];
+        montgomery_secret(&self.limbs, &other.limbs, &P::MODULUS, P::N0INV, &mut limbs);
+        Element::from_montgomery(limbs)
+    }
+
+    /// The square, for a secret operand.
+    #[must_use]
+    pub fn square_secret(self) -> Element<P, N, BYTES> {
+        self.mul_secret(self)
+    }
+
+    /// The inverse of a secret operand, as the power `modulus - 2`. The
+    /// exponent is public, so the loop branches on its bits and on nothing
+    /// else. The inverse of zero is zero.
+    #[must_use]
+    pub fn invert_secret(self) -> Element<P, N, BYTES> {
+        let two: [u64; N] = core::array::from_fn(|index| u64::from(index == 0).wrapping_mul(2));
+        let mut exponent = P::MODULUS;
+        let _ = subtract(&mut exponent, &two);
+        let bits = u32::try_from(N).unwrap_or(0).wrapping_mul(64);
+        let mut result = Element::one();
+        for position in (0..bits).rev() {
+            result = result.square_secret();
+            if bit_of(exponent, position) == 1 {
+                result = result.mul_secret(self);
+            }
+        }
+        result
+    }
+
+    /// The canonical big-endian encoding of a secret value.
+    #[must_use]
+    pub fn to_bytes_secret(self) -> [u8; BYTES] {
+        let () = Self::WIDTH_MATCHES_LIMBS;
+        let one: [u64; N] = core::array::from_fn(|index| u64::from(index == 0));
+        let mut value = [0u64; N];
+        montgomery_secret(&self.limbs, &one, &P::MODULUS, P::N0INV, &mut value);
+        let mut bytes = [0u8; BYTES];
+        let (chunks, _) = bytes.as_chunks_mut::<8>();
+        for (chunk, limb) in chunks.iter_mut().rev().zip(value) {
+            *chunk = limb.to_be_bytes();
+        }
+        bytes
+    }
+
+    /// Whether a secret value is zero.
+    #[must_use]
+    pub fn is_zero_secret(self) -> Choice {
+        let combined = self
+            .limbs
+            .iter()
+            .fold(0u64, |accumulator, limb| accumulator | limb);
+        Choice::is_zero_u64(combined)
+    }
+
+    /// `a` when `choice` is true, `b` otherwise, without a branch.
+    #[must_use]
+    pub fn select(
+        choice: Choice,
+        a: Element<P, N, BYTES>,
+        b: Element<P, N, BYTES>,
+    ) -> Element<P, N, BYTES> {
+        let mut limbs = b.limbs;
+        for (slot, left) in limbs.iter_mut().zip(a.limbs) {
+            *slot = ct_select_u64(choice, left, *slot);
+        }
+        Element::from_montgomery(limbs)
     }
 }
 

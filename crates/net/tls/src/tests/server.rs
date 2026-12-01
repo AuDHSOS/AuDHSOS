@@ -19,7 +19,9 @@ use crate::client::{self, Buffers, Event, MIN_HANDSHAKE, MIN_INCOMING, MIN_OUTGO
 use crate::codec::Writer;
 use crate::config::ClientConfig;
 use crate::error::TlsError;
-use crate::handshake::{ECDSA_SECP256R1_SHA256, ED25519, GROUP_X25519, HandshakeType};
+use crate::handshake::{
+    ECDSA_SECP256R1_SHA256, ED25519, GROUP_SECP384R1, GROUP_X25519, HandshakeType,
+};
 use crate::record::{self, ContentType, HEADER_LEN, MAX_PLAINTEXT};
 use crate::server::{self, ServerConfig};
 
@@ -152,6 +154,7 @@ fn client_config<'a>(anchors: &'a [TrustAnchor<'a>]) -> ClientConfig<'a> {
 fn server_config<'a>(chain: &'a [&'a [u8]]) -> ServerConfig<'a> {
     ServerConfig {
         ephemeral: EPHEMERAL,
+        ephemeral_p384: None,
         ..ServerConfig::new(chain, TestKey::Ed25519(LEAF_SECRET), ED25519)
     }
 }
@@ -280,6 +283,7 @@ fn the_server_chooses_the_protocol_the_client_offers_and_no_other() {
     let server_config = ServerConfig {
         alpn: b"http/1.1",
         ephemeral: EPHEMERAL,
+        ephemeral_p384: None,
         ..ServerConfig::new(&chain, TestKey::Ed25519(LEAF_SECRET), ED25519)
     };
 
@@ -578,6 +582,7 @@ fn a_protocol_this_server_does_not_offer_is_not_chosen() {
     let config = ServerConfig {
         alpn: b"http/1.1",
         ephemeral: EPHEMERAL,
+        ephemeral_p384: None,
         ..ServerConfig::new(&chain, TestKey::Ed25519(LEAF_SECRET), ED25519)
     };
     let mut space = Space::new();
@@ -723,6 +728,7 @@ fn a_protocol_list_that_is_no_list_chooses_nothing() {
     let config = ServerConfig {
         alpn: b"http/1.1",
         ephemeral: EPHEMERAL,
+        ephemeral_p384: None,
         ..ServerConfig::new(&chain, TestKey::Ed25519(LEAF_SECRET), ED25519)
     };
     let mut space = Space::new();
@@ -820,5 +826,59 @@ fn a_chain_longer_than_this_server_sends_is_refused() {
     assert_eq!(
         server::Connection::new(&config, space.buffers()).err(),
         Some(TlsError::BadCertificate)
+    );
+}
+
+/// Runs a handshake between the client and the server of this crate and
+/// answers the group the server chose.
+fn handshake_group(server_config: &ServerConfig<'_>, anchors: &[TrustAnchor<'_>]) -> Option<u16> {
+    let client_config = client_config(anchors);
+    let script: Vec<u8> = (0u8..=255).collect();
+    let mut rng = ScriptedRng::new(&script);
+    let mut client_room = Space::new();
+    let mut server_room = Space::new();
+    let mut client = client::Connection::new(&client_config, &mut rng, client_room.buffers())
+        .expect("the client starts");
+    let mut server =
+        server::Connection::new(server_config, server_room.buffers()).expect("the server starts");
+    for _ in 0..8 {
+        client.poll().expect("the client makes progress");
+        carry(&mut client, &mut server);
+        server.poll().expect("the server makes progress");
+        carry(&mut server, &mut client);
+        if client.is_handshaked() && server.is_handshaked() {
+            break;
+        }
+    }
+    assert!(client.is_handshaked(), "the client finished the handshake");
+    assert!(server.is_handshaked(), "the server finished the handshake");
+
+    client.send(REQUEST).expect("the request is sealed");
+    carry(&mut client, &mut server);
+    let mut read = vec![0u8; MAX_PLAINTEXT];
+    let length = server.recv(&mut read).expect("the request opens");
+    assert_eq!(read.get(..length), Some(REQUEST));
+    server.group()
+}
+
+/// D-199: a server that takes `secp384r1` alone, as `opendata.dwd.de`
+/// does, completes a handshake with this client.
+#[test]
+fn the_client_completes_a_handshake_over_secp384r1() {
+    let root = root();
+    let leaf = leaf();
+    let chain: [&[u8]; 2] = [leaf.as_slice(), root.as_slice()];
+    let anchors = [TrustAnchor::from_certificate(root.as_slice()).expect("a well formed root")];
+
+    let mut secret = [0x45u8; 48];
+    secret[0] = 0x01;
+    let with_p384 = ServerConfig {
+        ephemeral_p384: Some(secret),
+        ..server_config(&chain)
+    };
+    assert_eq!(handshake_group(&with_p384, &anchors), Some(GROUP_SECP384R1));
+    assert_eq!(
+        handshake_group(&server_config(&chain), &anchors),
+        Some(GROUP_X25519)
     );
 }

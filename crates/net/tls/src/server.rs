@@ -20,13 +20,17 @@
 
 use audhsos_x509::builder::TestKey;
 use crypto_ct::ct_eq;
+use crypto_ec::p384::ecdh;
 use crypto_ec::x25519;
 
 use crate::alert::Alert;
 use crate::client::{Buffers, Event, MIN_HANDSHAKE, MIN_INCOMING, MIN_OUTGOING};
 use crate::codec::{Reader, Writer};
 use crate::error::TlsError;
-use crate::handshake::{GROUP_X25519, HandshakeType, VERSION_TLS13, read_message, write_finished};
+use crate::handshake::{
+    GROUP_SECP384R1, GROUP_X25519, HandshakeType, SECP384R1_SHARE_LEN, VERSION_TLS13, read_message,
+    write_finished,
+};
 use crate::keys::{Schedule, finished_key, traffic_keys, verify_data};
 use crate::protection::RecordProtection;
 use crate::record::{self, ContentType, HEADER_LEN, MAX_PLAINTEXT};
@@ -79,6 +83,10 @@ pub struct ServerConfig<'a> {
     /// this crate reads no clock and draws no randomness of its own; a
     /// caller that wants a fresh one draws it from its generator.
     pub ephemeral: [u8; 32],
+    /// The private value of a `secp384r1` key exchange. With one, the
+    /// server chooses `secp384r1` whenever the client sends that share, as
+    /// a server that accepts no other group does.
+    pub ephemeral_p384: Option<[u8; ecdh::SECRET_LEN]>,
 }
 
 impl<'a> ServerConfig<'a> {
@@ -91,6 +99,7 @@ impl<'a> ServerConfig<'a> {
             scheme,
             alpn: &[],
             ephemeral: [0x33; 32],
+            ephemeral_p384: None,
         }
     }
 }
@@ -116,6 +125,8 @@ pub struct Connection<'a> {
     state: State,
     /// The suite the `ClientHello` and this server agreed on.
     suite: CipherSuite,
+    /// The group of the key exchange, once the `ServerHello` is written.
+    group: Option<u16>,
     /// The running hash.
     transcript: Transcript,
     /// What this side sends the handshake under.
@@ -180,6 +191,7 @@ impl<'a> Connection<'a> {
             config,
             state: State::WaitClientHello,
             suite: CipherSuite::Aes128GcmSha256,
+            group: None,
             transcript: Transcript::new(),
             write_handshake: None,
             read_handshake: None,
@@ -197,6 +209,12 @@ impl<'a> Connection<'a> {
             handshake,
             handshake_len: 0,
         })
+    }
+
+    /// The group of the key exchange, once the `ServerHello` is written.
+    #[must_use]
+    pub const fn group(&self) -> Option<u16> {
+        self.group
     }
 
     /// The protocol this server chose, if the client offered the one it
@@ -578,6 +596,41 @@ fn seal_into(
 }
 
 impl Connection<'_> {
+    /// The group, this side's public value and the shared secret:
+    /// `secp384r1` when configured and offered, `x25519` otherwise.
+    fn key_exchange(&self, hello: &Hello<'_>) -> Result<KeyExchange, TlsError> {
+        let mut exchange = KeyExchange {
+            group: GROUP_X25519,
+            public: [0u8; SECP384R1_SHARE_LEN],
+            public_len: 32,
+            shared: [0u8; ecdh::SHARED_LEN],
+            shared_len: 32,
+        };
+        if let (Some(secret), Some(peer)) = (self.config.ephemeral_p384, hello.share_p384) {
+            exchange.group = GROUP_SECP384R1;
+            exchange.public = ecdh::public_key(&secret).map_err(|_| TlsError::NoSharedSecret)?;
+            exchange.public_len = SECP384R1_SHARE_LEN;
+            exchange.shared =
+                ecdh::shared_secret(&secret, peer).map_err(|_| TlsError::IllegalParameter)?;
+            exchange.shared_len = ecdh::SHARED_LEN;
+            return Ok(exchange);
+        }
+        let peer = hello.share.ok_or(TlsError::MissingExtension)?;
+        let value =
+            x25519::x25519(&self.config.ephemeral, &peer).map_err(|_| TlsError::NoSharedSecret)?;
+        for (slot, byte) in exchange
+            .public
+            .iter_mut()
+            .zip(x25519::base_point(&self.config.ephemeral))
+        {
+            *slot = byte;
+        }
+        for (slot, byte) in exchange.shared.iter_mut().zip(value) {
+            *slot = byte;
+        }
+        Ok(exchange)
+    }
+
     /// Answers a `ClientHello` with the whole server flight.
     ///
     /// `message` is the handshake message with its header, which is what
@@ -587,14 +640,23 @@ impl Connection<'_> {
         self.suite = hello.suite;
         self.chosen = self.chosen_protocol(hello.protocols);
 
-        let public = x25519::base_point(&self.config.ephemeral);
-        let shared = x25519::x25519(&self.config.ephemeral, &hello.share)
-            .map_err(|_| TlsError::NoSharedSecret)?;
+        let exchange = self.key_exchange(&hello)?;
+        let group = exchange.group;
+        self.group = Some(group);
+        let public = exchange
+            .public
+            .get(..exchange.public_len)
+            .ok_or(TlsError::Encode)?;
+        let shared = exchange
+            .shared
+            .get(..exchange.shared_len)
+            .ok_or(TlsError::Encode)?;
 
         // The `ServerHello`, in the clear, and the compatibility record
         // behind it (RFC 8446, section 5).
         let mut buffer = [0u8; 256];
-        let server_hello = write_server_hello(self.suite, hello.session_id, &public, &mut buffer)?;
+        let server_hello =
+            write_server_hello(self.suite, hello.session_id, group, public, &mut buffer)?;
         self.transcript.update(message);
         self.transcript.update(server_hello);
         write_plain(
@@ -612,7 +674,7 @@ impl Connection<'_> {
 
         // The keys of the handshake.
         let mut schedule = Schedule::new(self.suite);
-        schedule.advance(&shared)?;
+        schedule.advance(shared)?;
         let after_hellos = self.transcript.hash(self.suite);
         let client_secret = schedule.derive(b"c hs traffic", after_hellos.as_bytes())?;
         let server_secret = schedule.derive(b"s hs traffic", after_hellos.as_bytes())?;
@@ -802,6 +864,20 @@ impl Connection<'_> {
     }
 }
 
+/// The outcome of the key exchange of one `ClientHello`.
+struct KeyExchange {
+    /// The group chosen.
+    group: u16,
+    /// This side's public value, the first `public_len` bytes.
+    public: [u8; SECP384R1_SHARE_LEN],
+    /// Bytes of `public` in use.
+    public_len: usize,
+    /// The shared secret, the first `shared_len` bytes.
+    shared: [u8; ecdh::SHARED_LEN],
+    /// Bytes of `shared` in use.
+    shared_len: usize,
+}
+
 /// What this server reads out of a `ClientHello`.
 struct Hello<'a> {
     /// The identifier to echo, which is the client's and not this side's.
@@ -809,7 +885,9 @@ struct Hello<'a> {
     /// The suite both sides have.
     suite: CipherSuite,
     /// The client's X25519 share.
-    share: [u8; 32],
+    share: Option<[u8; 32]>,
+    /// The client's `secp384r1` share.
+    share_p384: Option<&'a [u8]>,
     /// The protocols it offered, as the extension carries them.
     protocols: Option<&'a [u8]>,
 }
@@ -857,7 +935,11 @@ impl<'a> Hello<'a> {
         Ok(Hello {
             session_id,
             suite: suite_of(suites)?,
-            share: share_of(share.ok_or(TlsError::MissingExtension)?)?,
+            share: share_of(share.ok_or(TlsError::MissingExtension)?, GROUP_X25519)?
+                .map(<[u8; 32]>::try_from)
+                .transpose()
+                .map_err(|_| TlsError::IllegalParameter)?,
+            share_p384: share_of(share.ok_or(TlsError::MissingExtension)?, GROUP_SECP384R1)?,
             protocols,
         })
     }
@@ -881,26 +963,27 @@ fn suite_of(offered: &[u8]) -> Result<CipherSuite, TlsError> {
     Err(TlsError::UnsupportedSuite)
 }
 
-/// The X25519 value out of the shares a client offered.
-fn share_of(extension: &[u8]) -> Result<[u8; 32], TlsError> {
+/// The value of `wanted` out of the shares a client offered. A client
+/// without a share this server takes would need a `HelloRetryRequest`,
+/// which this server does not send.
+fn share_of(extension: &[u8], wanted: u16) -> Result<Option<&[u8]>, TlsError> {
     let mut list = Reader::new(Reader::new(extension).vector16()?);
     while !list.is_empty() {
         let group = list.u16()?;
         let value = list.vector16()?;
-        if group == GROUP_X25519 {
-            return value.try_into().map_err(|_| TlsError::IllegalParameter);
+        if group == wanted {
+            return Ok(Some(value));
         }
     }
-    // A client that offers no X25519 share would need a
-    // `HelloRetryRequest`, which this server does not send.
-    Err(TlsError::MissingExtension)
+    Ok(None)
 }
 
 /// Writes a `ServerHello` and answers the bytes of it.
 fn write_server_hello<'a>(
     suite: CipherSuite,
     session_id: &[u8],
-    public: &[u8; 32],
+    group: u16,
+    public: &[u8],
     out: &'a mut [u8],
 ) -> Result<&'a [u8], TlsError> {
     let mut writer = Writer::new(out);
@@ -916,7 +999,7 @@ fn write_server_hello<'a>(
             extensions.vector16(|value| value.u16(VERSION_TLS13))?;
             extensions.u16(KEY_SHARE)?;
             extensions.vector16(|value| {
-                value.u16(GROUP_X25519)?;
+                value.u16(group)?;
                 value.vector16(|point| point.bytes(public))
             })
         })

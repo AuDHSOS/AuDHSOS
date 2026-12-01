@@ -91,9 +91,11 @@ for the calling convention a user thread starts under (D-193), and
 for what OpenSSH specified and no standards body did (D-134): the one
 cipher of the Secure Shell client, kept as the OpenSSH document it came
 from and the IETF draft that replaced it, and the private key format a
-client reads a key of its own from, and [acm/](acm) for the one research
+client reads a key of its own from, [acm/](acm) for the one research
 paper a tool of this repository implements: NoREC, which `norec`
-compares an optimized query against an unoptimized one by. Each
+compares an optimized query against an unoptimized one by, and
+[iacr/](iacr) for the complete addition formulas of the P-384 key
+exchange (D-199). Each
 directory has a `README.md` naming what belongs there and how it is
 fetched. Nothing under them is compiled, linked, or read at run time.
 
@@ -102,10 +104,10 @@ obtained, not whether its licence permits the copy. `rfc/`, `oasis/`,
 `w3c/`, `ecma/`, `openssh/` and `adobe/` hold documents that may be
 redistributed, and so do the property and test files of `unicode/`,
 which the Unicode License v3 covers. `itu/`, `cipa/`, `ti/`, `uefi/`,
-`acm/`, `microsoft/`, `iso/`, `x86-psabi/` and the seven annexes and reports of
+`acm/`, `iacr/`, `microsoft/`, `iso/`, `x86-psabi/` and the seven annexes and reports of
 `unicode/` hold documents that the ITU, CIPA, Texas Instruments, the
 UEFI Forum, Microsoft, ISO/IEC, Unicode, the psABI maintainers and, for
-the paper in `acm/`, its first author serve to anyone at no charge but do not licence for
+the papers in `acm/` and `iacr/`, their authors serve to anyone at no charge but do not licence for
 redistribution; the copies are kept regardless, and each of those
 READMEs quotes the restriction it stands against and states what follows
 from it. Five of them record something further. `ti/` does, because the

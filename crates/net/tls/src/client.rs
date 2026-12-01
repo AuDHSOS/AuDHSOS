@@ -17,6 +17,7 @@
 use audhsos_der::Reader as DerReader;
 use audhsos_x509::{Certificate, ServerName, SubjectPublicKey, verify_chain};
 use crypto_ct::ct_eq;
+use crypto_ec::p384::ecdh;
 use crypto_ec::x25519;
 use crypto_rng::Rng;
 
@@ -26,10 +27,10 @@ use crate::config::ClientConfig;
 use crate::error::TlsError;
 use crate::handshake::{
     CertificateChain, CertificateVerify, ClientHelloParams, ECDSA_SECP256R1_SHA256,
-    ECDSA_SECP384R1_SHA384, ED25519, EncryptedExtensions, HandshakeType, RSA_PKCS1_SHA256,
-    RSA_PKCS1_SHA384, RSA_PKCS1_SHA512, RSA_PSS_RSAE_SHA256, RSA_PSS_RSAE_SHA384,
-    RSA_PSS_RSAE_SHA512, ServerHello, read_key_update, read_message, write_client_hello,
-    write_finished,
+    ECDSA_SECP384R1_SHA384, ED25519, EncryptedExtensions, GROUP_SECP384R1, GROUP_X25519,
+    HandshakeType, RSA_PKCS1_SHA256, RSA_PKCS1_SHA384, RSA_PKCS1_SHA512, RSA_PSS_RSAE_SHA256,
+    RSA_PSS_RSAE_SHA384, RSA_PSS_RSAE_SHA512, ServerHello, read_key_update, read_message,
+    write_client_hello, write_finished,
 };
 use crate::keys::{Schedule, finished_key, next_traffic_secret, traffic_keys, verify_data};
 use crate::protection::RecordProtection;
@@ -114,8 +115,10 @@ struct Machine {
     suite: Option<CipherSuite>,
     /// The schedule, once it has begun.
     schedule: Option<Schedule>,
-    /// The private value of the key exchange.
+    /// The private value of the `x25519` key exchange.
     private_key: [u8; 32],
+    /// The private value of the `secp384r1` key exchange.
+    private_p384: [u8; ecdh::SECRET_LEN],
     /// The identifier the `ClientHello` sent, which the server echoes.
     session_id: [u8; 32],
     /// Protection for what this client sends during the handshake.
@@ -197,6 +200,8 @@ impl<'a> Connection<'a> {
         rng.fill(&mut session_id)
             .map_err(|_| TlsError::NoSharedSecret)?;
         let public_key = x25519::base_point(&private_key);
+        let mut private_p384 = [0u8; ecdh::SECRET_LEN];
+        let public_p384 = p384_key(rng, &mut private_p384)?;
 
         let Buffers {
             incoming,
@@ -211,6 +216,7 @@ impl<'a> Connection<'a> {
                 suite: None,
                 schedule: None,
                 private_key,
+                private_p384,
                 session_id,
                 client_handshake: None,
                 server_handshake: None,
@@ -240,6 +246,7 @@ impl<'a> Connection<'a> {
             session_id: &session_id,
             suites: config.suites,
             key_share: &public_key,
+            key_share_p384: Some(&public_p384),
             server_name: Some(config.server_name),
             alpn: config.alpn,
         };
@@ -770,6 +777,21 @@ impl Machine {
     }
 }
 
+/// A `secp384r1` private value in `secret` and its public value. A draw at
+/// or above the group order is drawn again; one in `2^190` is.
+fn p384_key(
+    rng: &mut dyn Rng,
+    secret: &mut [u8; ecdh::SECRET_LEN],
+) -> Result<[u8; crate::handshake::SECP384R1_SHARE_LEN], TlsError> {
+    for _ in 0..4 {
+        rng.fill(secret).map_err(|_| TlsError::NoSharedSecret)?;
+        if let Ok(public) = ecdh::public_key(secret) {
+            return Ok(public);
+        }
+    }
+    Err(TlsError::NoSharedSecret)
+}
+
 /// The longest chain this client reads, the leaf included.
 const MAX_CHAIN: usize = 8;
 
@@ -789,9 +811,9 @@ impl Machine {
             return Err(TlsError::IllegalParameter);
         }
         if hello.is_retry {
-            // This client offers one group, so a retry can only ask for a
-            // group it already sent or one it did not offer, and RFC 8446
-            // forbids both.
+            // This client sends a share for every group it offers, so a
+            // retry can only ask for a group it already sent or one it did
+            // not offer, and RFC 8446, section 4.1.4 forbids both.
             return Err(TlsError::IllegalParameter);
         }
         if !config.suites.contains(&hello.suite) {
@@ -806,10 +828,29 @@ impl Machine {
         }
 
         let share = hello.key_share.ok_or(TlsError::MissingExtension)?;
-        let peer: &[u8; 32] = share.try_into().map_err(|_| TlsError::IllegalParameter)?;
-        let shared =
-            x25519::x25519(&self.private_key, peer).map_err(|_| TlsError::NoSharedSecret)?;
+        let mut shared = [0u8; ecdh::SHARED_LEN];
+        let length = match hello.group {
+            Some(GROUP_X25519) => {
+                let peer: &[u8; 32] = share.try_into().map_err(|_| TlsError::IllegalParameter)?;
+                let value = x25519::x25519(&self.private_key, peer)
+                    .map_err(|_| TlsError::NoSharedSecret)?;
+                for (slot, byte) in shared.iter_mut().zip(value) {
+                    *slot = byte;
+                }
+                value.len()
+            }
+            // RFC 8446, section 4.2.8.2: the point is validated, and a
+            // point that fails is `illegal_parameter`.
+            Some(GROUP_SECP384R1) => {
+                shared = ecdh::shared_secret(&self.private_p384, share)
+                    .map_err(|_| TlsError::IllegalParameter)?;
+                shared.len()
+            }
+            _ => return Err(TlsError::IllegalParameter),
+        };
         self.private_key = [0u8; 32];
+        self.private_p384 = [0u8; ecdh::SECRET_LEN];
+        let shared = shared.get(..length).ok_or(TlsError::NoSharedSecret)?;
 
         let suite = hello.suite;
         self.suite = Some(suite);
@@ -817,7 +858,7 @@ impl Machine {
         let transcript = self.transcript.checked_hash(suite)?;
 
         let mut schedule = Schedule::new(suite);
-        schedule.advance(&shared)?;
+        schedule.advance(shared)?;
         let client = schedule.derive(b"c hs traffic", transcript.as_bytes())?;
         let server = schedule.derive(b"s hs traffic", transcript.as_bytes())?;
 

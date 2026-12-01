@@ -187,6 +187,7 @@ fn the_client_hello_this_client_writes_is_the_one_it_was_asked_for() {
             CipherSuite::ChaCha20Poly1305Sha256,
         ],
         key_share: &share,
+        key_share_p384: None,
         server_name: Some("server"),
         alpn: &[b"h2"],
     };
@@ -216,6 +217,7 @@ fn a_client_hello_without_a_name_or_a_protocol_leaves_those_out() {
         session_id: &[],
         suites: &[CipherSuite::Aes128GcmSha256],
         key_share: &share,
+        key_share_p384: None,
         server_name: None,
         alpn: &[],
     };
@@ -241,6 +243,7 @@ fn a_client_hello_that_does_not_fit_is_refused() {
         session_id: &[],
         suites: &[CipherSuite::Aes128GcmSha256],
         key_share: &share,
+        key_share_p384: None,
         server_name: None,
         alpn: &[],
     };
@@ -635,6 +638,7 @@ fn the_client_hello_offers_the_nine_schemes_this_client_can_verify() {
         session_id: &[],
         suites: &[CipherSuite::Aes128GcmSha256],
         key_share: &share,
+        key_share_p384: None,
         server_name: None,
         alpn: &[],
     };
@@ -656,4 +660,89 @@ fn the_client_hello_offers_the_nine_schemes_this_client_can_verify() {
             "the scheme {scheme} is not offered"
         );
     }
+}
+
+/// D-199: with a `secp384r1` share the `ClientHello` names both groups and
+/// carries both shares, `x25519` first.
+#[test]
+fn a_client_hello_with_a_p384_share_offers_both_groups() {
+    use crate::handshake::{GROUP_SECP384R1, GROUP_X25519, SECP384R1_SHARE_LEN};
+
+    let random = [0u8; 32];
+    let share = [0x11u8; 32];
+    let p384 = [0x22u8; SECP384R1_SHARE_LEN];
+    let params = ClientHelloParams {
+        random: &random,
+        session_id: &[],
+        suites: &[CipherSuite::Aes128GcmSha256],
+        key_share: &share,
+        key_share_p384: Some(&p384),
+        server_name: None,
+        alpn: &[],
+    };
+    let mut out = [0u8; 512];
+    let length = write_client_hello(&params, &mut out).expect("the buffer is big enough");
+    let written = hex(out.get(..length).unwrap_or(&[]));
+
+    // supported_groups (10): list of four bytes, x25519 then secp384r1.
+    let groups = format!("000a00060004{GROUP_X25519:04x}{GROUP_SECP384R1:04x}");
+    assert!(written.contains(&groups), "{written}");
+    // key_share (51): a list of 137 bytes, x25519 (32 bytes) then
+    // secp384r1 (97 bytes).
+    let shares = format!(
+        "0033008b0089{:04x}0020{}{:04x}0061{}",
+        GROUP_X25519,
+        "11".repeat(32),
+        GROUP_SECP384R1,
+        "22".repeat(SECP384R1_SHARE_LEN)
+    );
+    assert!(written.contains(&shares), "{written}");
+}
+
+/// D-199: a `ServerHello` may choose `secp384r1`; any other group is
+/// refused.
+#[test]
+fn a_server_hello_names_the_group_it_chose() {
+    use crate::handshake::{GROUP_SECP384R1, GROUP_X25519};
+
+    let hello_with = |group: u16, share: &[u8]| {
+        let mut body = Vec::new();
+        body.extend_from_slice(&[0x03, 0x03]);
+        body.extend_from_slice(&[0x44; 32]);
+        body.push(0);
+        body.extend_from_slice(&[0x13, 0x01, 0x00]);
+        let mut extensions = vec![0x00, 0x2b, 0x00, 0x02, 0x03, 0x04, 0x00, 0x33];
+        let entry_len = u16::try_from(share.len() + 4).expect("short");
+        extensions.extend_from_slice(&entry_len.to_be_bytes());
+        extensions.extend_from_slice(&group.to_be_bytes());
+        extensions.extend_from_slice(&u16::try_from(share.len()).expect("short").to_be_bytes());
+        extensions.extend_from_slice(share);
+        body.extend_from_slice(
+            &u16::try_from(extensions.len())
+                .expect("short")
+                .to_be_bytes(),
+        );
+        body.extend_from_slice(&extensions);
+        body
+    };
+
+    let p384 = hello_with(GROUP_SECP384R1, &[0x04; 97]);
+    let parsed = ServerHello::parse(&p384).expect("a well formed hello");
+    assert_eq!(parsed.group, Some(GROUP_SECP384R1));
+    assert_eq!(parsed.key_share.map(<[u8]>::len), Some(97));
+
+    let x25519 = hello_with(GROUP_X25519, &[0x09; 32]);
+    assert_eq!(
+        ServerHello::parse(&x25519)
+            .expect("a well formed hello")
+            .group,
+        Some(GROUP_X25519)
+    );
+
+    // secp256r1 is not offered.
+    let p256 = hello_with(0x0017, &[0x04; 65]);
+    assert_eq!(
+        ServerHello::parse(&p256).err(),
+        Some(TlsError::IllegalParameter)
+    );
 }

@@ -14,8 +14,10 @@
 //! certificate short of the anchor.
 //!
 //! Signing exists for test data alone, is deterministic per RFC 6979, and
-//! therefore needs no randomness.
+//! therefore needs no randomness. The key exchange is [`mod@ecdh`], whose
+//! scalar is secret and whose arithmetic is [`mod@crate::complete`].
 
+pub mod ecdh;
 pub mod field;
 pub mod point;
 

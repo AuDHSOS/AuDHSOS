@@ -455,3 +455,146 @@ fn the_joint_multiplication_agrees_with_two_separate_chains() {
         }
     }
 }
+
+/// A point of the complete formulas of D-199.
+type SecretPoint = crate::complete::Point<crate::p384::point::P384, 6, 48>;
+
+/// The affine coordinates of a point of the complete formulas, `None` for
+/// the neutral element.
+fn secret_affine(point: SecretPoint) -> Option<([u8; 48], [u8; 48])> {
+    let (x, y, identity) = point.to_affine_secret();
+    (!identity.is_true()).then(|| (x.to_bytes_secret(), y.to_bytes_secret()))
+}
+
+/// The scalar `value`, big-endian.
+fn scalar_of(value: u8) -> [u8; 48] {
+    let mut bytes = [0u8; 48];
+    bytes[47] = value;
+    bytes
+}
+
+#[test]
+fn the_secret_field_operations_agree_with_the_public_ones() {
+    let values = [
+        small(0),
+        small(1),
+        small(7),
+        Element::<Prime>::from_bytes_reduced(&[0xff; 48]),
+    ];
+    let near_prime = {
+        let mut bytes = unhex48(PRIME_BYTES);
+        bytes[47] = bytes[47].wrapping_sub(1);
+        Element::<Prime>::from_canonical(&bytes).expect("one below the prime")
+    };
+    for a in values.iter().copied().chain([near_prime]) {
+        for b in values.iter().copied().chain([near_prime]) {
+            assert_eq!(a.add_secret(b), a.add(b));
+            assert_eq!(a.sub_secret(b), a.sub(b));
+            assert_eq!(a.mul_secret(b), a.mul(b));
+        }
+        assert_eq!(a.square_secret(), a.square());
+        assert_eq!(a.invert_secret(), a.invert());
+        assert_eq!(a.to_bytes_secret(), a.to_bytes());
+        assert_eq!(a.is_zero_secret().is_true(), a.is_zero());
+    }
+}
+
+#[test]
+fn the_complete_formulas_agree_with_the_jacobian_ones() {
+    let generator = SecretPoint::generator();
+    let identity = SecretPoint::identity();
+    assert_eq!(secret_affine(identity), None);
+    assert_eq!(secret_affine(identity.double()), None);
+    assert_eq!(secret_affine(identity.add(identity)), None);
+    assert_eq!(
+        secret_affine(generator.add(identity)),
+        affine(Point::generator())
+    );
+    assert_eq!(
+        secret_affine(identity.add(generator)),
+        affine(Point::generator())
+    );
+    // `P + P` takes the same formula as any other sum.
+    assert_eq!(
+        secret_affine(generator.add(generator)),
+        affine(Point::generator().double())
+    );
+    assert_eq!(
+        secret_affine(generator.double()),
+        affine(Point::generator().double())
+    );
+
+    let order = unhex48(ORDER_BYTES);
+    let mut one_less = order;
+    one_less[47] = one_less[47].wrapping_sub(1);
+    for scalar in [
+        scalar_of(0),
+        scalar_of(1),
+        scalar_of(2),
+        scalar_of(3),
+        scalar_of(255),
+        one_less,
+        order,
+    ] {
+        let expected = affine(Point::generator().mul(&scalar));
+        assert_eq!(
+            secret_affine(generator.mul_secret(&scalar)),
+            expected,
+            "{}",
+            hex(&scalar)
+        );
+    }
+
+    // `P + (-P)` is the neutral element.
+    let (gx, gy) = Point::generator()
+        .to_affine()
+        .expect("the generator is a point");
+    let negated = SecretPoint::from_checked_affine(gx, gy.neg());
+    assert_eq!(secret_affine(generator.add(negated)), None);
+}
+
+#[test]
+fn the_key_exchange_reaches_the_documented_values() {
+    use crate::p384::ecdh::{public_key as ecdh_public, shared_secret};
+
+    // RFC 5903, section 8.2.
+    let i = unhex48(ECDH_I);
+    let r = unhex48(ECDH_R);
+    let encoded = |x: &str, y: &str| [vec![0x04], unhex(x), unhex(y)].concat();
+    let gi = encoded(ECDH_GIX, ECDH_GIY);
+    let gr = encoded(ECDH_GRX, ECDH_GRY);
+    assert_eq!(hex(&ecdh_public(&i).expect("i is in range")), hex(&gi));
+    assert_eq!(hex(&ecdh_public(&r).expect("r is in range")), hex(&gr));
+    assert_eq!(
+        hex(&shared_secret(&i, &gr).expect("g^r is a point")),
+        hex(&unhex48(ECDH_GIRX))
+    );
+    assert_eq!(
+        hex(&shared_secret(&r, &gi).expect("g^i is a point")),
+        hex(&unhex48(ECDH_GIRX))
+    );
+}
+
+#[test]
+fn the_key_exchange_refuses_a_bad_secret_or_peer() {
+    use crate::p384::ecdh::{public_key as ecdh_public, shared_secret};
+
+    let gr = [vec![0x04], unhex(ECDH_GRX), unhex(ECDH_GRY)].concat();
+    assert_eq!(ecdh_public(&[0u8; 48]), Err(EcError::InvalidScalar));
+    assert_eq!(
+        ecdh_public(&unhex48(ORDER_BYTES)),
+        Err(EcError::InvalidScalar)
+    );
+    assert_eq!(ecdh_public(&[0xff; 48]), Err(EcError::InvalidScalar));
+    assert_eq!(shared_secret(&[0u8; 48], &gr), Err(EcError::InvalidScalar));
+
+    let i = unhex48(ECDH_I);
+    let mut off_curve = gr.clone();
+    off_curve[96] ^= 1;
+    assert_eq!(shared_secret(&i, &off_curve), Err(EcError::InvalidPoint));
+    assert_eq!(shared_secret(&i, &gr[..96]), Err(EcError::InvalidPoint));
+    let mut compressed = gr;
+    compressed[0] = 0x02;
+    assert_eq!(shared_secret(&i, &compressed), Err(EcError::InvalidPoint));
+    assert_eq!(shared_secret(&i, &[0u8; 97]), Err(EcError::InvalidPoint));
+}

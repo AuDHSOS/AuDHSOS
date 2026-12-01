@@ -109,7 +109,7 @@ AuDHSOS/
 │   │   ├── hash/              crypto-hash: SHA-256, SHA-384/512, HMAC, HKDF
 │   │   ├── aead/              crypto-aead: ChaCha20-Poly1305, bitsliced AES-GCM, GHASH
 │   │   ├── bignum/            crypto-bignum: limbs, Montgomery arithmetic, a run-time modulus
-│   │   ├── ec/                crypto-ec: fe25519, X25519, Ed25519 verify, P-256 and P-384 ECDSA verify
+│   │   ├── ec/                crypto-ec: fe25519, X25519, P-384 ECDH, Ed25519 verify, P-256 and P-384 ECDSA verify
 │   │   ├── dh/                crypto-dh: finite-field Diffie-Hellman over the MODP groups of RFC 3526
 │   │   ├── rng/               crypto-rng: Entropy and Rng traits, ChaCha20 generator
 │   │   └── rsa/               crypto-rsa: RSA verification, PKCS #1 v1.5 and PSS

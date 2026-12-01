@@ -24,8 +24,13 @@ const LEGACY_VERSION: u16 = 0x0303;
 /// The version this client speaks, as the extension names it.
 pub const VERSION_TLS13: u16 = 0x0304;
 
-/// The group this client offers.
+/// `x25519`, RFC 8446, section 4.2.7.
 pub const GROUP_X25519: u16 = 0x001D;
+/// `secp384r1`, RFC 8446, section 4.2.7 (D-199).
+pub const GROUP_SECP384R1: u16 = 0x0018;
+/// Bytes of a `secp384r1` share: the uncompressed point of RFC 8446,
+/// section 4.2.8.2.
+pub const SECP384R1_SHARE_LEN: usize = 97;
 
 /// `ecdsa_secp256r1_sha256`: P-256 and SHA-256, and no other pair.
 pub const ECDSA_SECP256R1_SHA256: u16 = 0x0403;
@@ -186,8 +191,11 @@ pub struct ClientHelloParams<'a> {
     pub session_id: &'a [u8],
     /// The suites, in the order they are offered.
     pub suites: &'a [CipherSuite],
-    /// The public value of the key exchange.
+    /// The public value of the `x25519` key exchange.
     pub key_share: &'a [u8; 32],
+    /// The public value of the `secp384r1` key exchange; `None` leaves the
+    /// group out of `supported_groups` and `key_share`.
+    pub key_share_p384: Option<&'a [u8; SECP384R1_SHARE_LEN]>,
     /// The name of the server, if it has one.
     pub server_name: Option<&'a str>,
     /// The protocols to offer, if any.
@@ -239,7 +247,15 @@ fn write_client_extensions(
     }
 
     out.u16(extension::SUPPORTED_GROUPS)?;
-    out.vector16(|body| body.vector16(|groups| groups.u16(GROUP_X25519)))?;
+    out.vector16(|body| {
+        body.vector16(|groups| {
+            groups.u16(GROUP_X25519)?;
+            if params.key_share_p384.is_some() {
+                groups.u16(GROUP_SECP384R1)?;
+            }
+            Ok(())
+        })
+    })?;
 
     out.u16(extension::SIGNATURE_ALGORITHMS)?;
     out.vector16(|body| {
@@ -275,7 +291,12 @@ fn write_client_extensions(
     out.vector16(|body| {
         body.vector16(|shares| {
             shares.u16(GROUP_X25519)?;
-            shares.vector16(|value| value.bytes(params.key_share))
+            shares.vector16(|value| value.bytes(params.key_share))?;
+            if let Some(share) = params.key_share_p384 {
+                shares.u16(GROUP_SECP384R1)?;
+                shares.vector16(|value| value.bytes(share))?;
+            }
+            Ok(())
         })
     })
 }
@@ -291,6 +312,8 @@ pub struct ServerHello<'a> {
     pub suite: CipherSuite,
     /// The public value, when the server agreed.
     pub key_share: Option<&'a [u8]>,
+    /// The group of [`ServerHello::key_share`]: `x25519` or `secp384r1`.
+    pub group: Option<u16>,
     /// The group, when the server asked for a retry.
     pub retry_group: Option<u16>,
     /// Whether this is a retry rather than an agreement.
@@ -321,6 +344,7 @@ impl<'a> ServerHello<'a> {
         let is_retry = random == RETRY_RANDOM;
         let mut version = None;
         let mut key_share = None;
+        let mut group = None;
         let mut retry_group = None;
 
         let mut extensions = Reader::new(reader.vector16()?);
@@ -348,9 +372,11 @@ impl<'a> ServerHello<'a> {
                     if key_share.is_some() {
                         return Err(TlsError::UnexpectedExtension);
                     }
-                    if value.u16()? != GROUP_X25519 {
+                    let named = value.u16()?;
+                    if named != GROUP_X25519 && named != GROUP_SECP384R1 {
                         return Err(TlsError::IllegalParameter);
                     }
+                    group = Some(named);
                     key_share = Some(value.vector16()?);
                     value.finish()?;
                 }
@@ -373,6 +399,7 @@ impl<'a> ServerHello<'a> {
             session_id,
             suite,
             key_share,
+            group,
             retry_group,
             is_retry,
         })
