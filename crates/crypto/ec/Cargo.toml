@@ -3,7 +3,7 @@
 
 [package]
 name = "crypto-ec"
-description = "X25519, Ed25519 signing and verification, and ECDSA over P-256 and P-384 verification"
+description = "X25519, P-384 ECDH, Ed25519 signing and verification, and ECDSA over P-256 and P-384 verification"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

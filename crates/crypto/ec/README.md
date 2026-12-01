@@ -1,8 +1,8 @@
 # crypto-ec
 
-The elliptic curve operations a TLS 1.3 client needs: X25519 for the key
-exchange, and Ed25519 and ECDSA over P-256 and P-384 for checking the
-signatures on certificates and on the handshake.
+The elliptic curve operations a TLS 1.3 client needs: X25519 and P-384
+ECDH for the key exchange, and Ed25519 and ECDSA over P-256 and P-384 for
+checking the signatures on certificates and on the handshake.
 
 The two ECDSA curves share everything but their constants. Both are short
 Weierstrass curves whose `a` is minus three, so one set of Jacobian
@@ -30,6 +30,14 @@ no certificate never signs, and leaving it out removes the nonce
 generation ECDSA is notorious for. It exists only behind the feature
 `test-signing`, deterministic per RFC 6979, so that the certificates in
 the test suites are project-generated rather than vendored.
+
+P-384 ECDH multiplies a secret scalar (D-199). `p384::ecdh` runs it on
+`complete`, the complete formulas of Renes, Costello and Batina
+(`docs/iacr/2015-1060.pdf`, section 3.2), over the `_secret` operations of
+`montgomery`: `montgomery_secret` for products, masked reductions for sums
+and differences, a double and an add at every bit with the sum behind a
+mask. `jacobian` and the operations without the suffix stay the
+arithmetic of verification. The name is the only boundary, as below.
 
 Ed25519 signing is product surface, because a Secure Shell client
 authenticates with a key of its own (D-135). Two functions see a secret
@@ -59,4 +67,5 @@ agrees with it.
 The vectors are of the same kind. P-256 is checked against RFC 6979,
 appendix A.2.5; P-384 against appendix A.2.6 of the same document, and
 against RFC 5903, appendix 8.2, whose two key pairs and shared point are
-three multiplications the test did not compute.
+three multiplications the test did not compute. `p384::ecdh` reaches the
+same three values over `complete`.

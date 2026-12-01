@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+pub mod complete;
 pub mod ed25519;
 pub mod error;
 pub mod fe25519;

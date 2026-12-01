@@ -24,7 +24,8 @@ In scope for the first version:
 - TLS 1.3 client, RFC 8446, as the only protocol version.
 - Cipher suites `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384`,
   `TLS_CHACHA20_POLY1305_SHA256`.
-- Key exchange `x25519` (D-56).
+- Key exchange `x25519` and `secp384r1`, a share for each in every
+  `ClientHello` (D-199).
 - Certificate signature verification with ECDSA over P-256 and over
   P-384, with SHA-256 or SHA-384, with `ed25519`, and with RSA — PKCS #1
   v1.5 and PSS, each over SHA-256, SHA-384, or SHA-512, for a key of two
@@ -84,6 +85,16 @@ multiplication written to the constant-time discipline inside a module
 that earns its clarity by not needing one. X25519 is mandatory to
 implement in RFC 8446, so offering it alone reaches every conforming
 server.
+
+`secp384r1` joined the list with D-199, which supersedes D-56 for that
+group. `opendata.dwd.de` refuses every group but `secp384r1`, so the
+claim that `x25519` alone reaches every server did not hold. The scalar
+multiplication of that group is `crypto-ec::complete`: the complete
+formulas of Renes, Costello and Batina (`docs/iacr/2015-1060.pdf`,
+section 3.2, Algorithms 4 and 6) over the `_secret` field operations, a
+double and an add at every bit and the sum kept behind a mask. The
+verification arithmetic of `jacobian` is unchanged. `secp256r1` stays
+out: no server reached so far requires it.
 
 ## 11.3 Crate catalog
 
@@ -496,11 +507,10 @@ Modules:
   sending its own `Finished`. An error is remembered, so every later call
   returns the same one rather than a new one.
 
-  A `HelloRetryRequest` is refused rather than answered. Since D-56 this
-  client offers one group, so a retry can only ask for the group it
-  already sent or for one it did not offer, and RFC 8446 forbids both. The
-  plan said the retry completes; with one group there is nothing for it to
-  complete.
+  A `HelloRetryRequest` is refused rather than answered. This client
+  sends a share for every group it offers (D-199), so a retry can only
+  ask for a group it already sent or for one it did not offer, and RFC
+  8446, section 4.1.4 forbids both.
 - `alert.rs`: every error maps to exactly one alert description; the
   mapping table is tested exhaustively. A fatal alert poisons the
   connection, which then refuses every further call. `unknown_ca` keeps
@@ -589,7 +599,7 @@ checklist in 4.9.
 | T5 | `audhsos-der` | M | implemented, the time conversion included: `read_time` yields a `CivilTime` the calendar validated |
 | T6 | `audhsos-x509` with the test certificate builder | L | implemented |
 | T7 | `audhsos-tls` | XL | implemented |
-| T8 | Integration, jointly with step D10 of [document 12](12-parallel-work.md): transport over a TCP connection of `server-net`, `random_bytes`, and the HTTP client of `net-http` | M | Phase 15, the one step left |
+| T8 | Integration, jointly with step D10 of [document 12](12-parallel-work.md): transport over a TCP connection of `server-net`, `random_bytes`, and the HTTP client of `net-http` | M | the join of TLS and HTTP is `net-https` (D-198); the `Transport` of `app-tls` over `server-net` remains, Phase 15 |
 | R1 | `crypto-bignum`: the limb core out of `crypto-ec`, a runtime `Modulus`, and exponentiation (11.15) | M-L | implemented |
 | R2 | `crypto-rsa`: the key with its bounds, and PKCS #1 v1.5 | M | implemented |
 | R3 | `crypto-rsa`: MGF1 and EMSA-PSS-VERIFY | M | implemented |
