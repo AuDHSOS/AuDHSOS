@@ -31,6 +31,9 @@ pub enum Method {
     Head,
     /// Send a representation.
     Post,
+    /// Replace the target's state with the enclosed representation
+    /// (RFC 9110, section 9.3.4).
+    Put,
 }
 
 impl Method {
@@ -41,7 +44,16 @@ impl Method {
             Method::Get => "GET",
             Method::Head => "HEAD",
             Method::Post => "POST",
+            Method::Put => "PUT",
         }
+    }
+
+    /// Whether the method gives enclosed content a meaning, so a request
+    /// carries `Content-Length` even when the body is empty (RFC 9110,
+    /// section 8.6).
+    #[must_use]
+    pub const fn encloses_content(self) -> bool {
+        matches!(self, Method::Post | Method::Put)
     }
 
     /// Whether a response to this method carries a body, whatever its
@@ -119,7 +131,7 @@ impl<'a> Request<'a> {
         for (name, value) in self.headers {
             field(writer, name, value)?;
         }
-        if self.method == Method::Post || !self.body.is_empty() {
+        if self.method.encloses_content() || !self.body.is_empty() {
             let mut digits = [0u8; DIGITS];
             let text = decimal(self.body.len(), &mut digits);
             field(writer, "Content-Length", text)?;
