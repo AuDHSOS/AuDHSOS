@@ -154,6 +154,8 @@ pub struct Head<'a> {
     reason: Span,
     /// The fields, in the order they arrived.
     fields: &'a [(Span, Span)],
+    /// Whether the status line named HTTP/1.0.
+    http10: bool,
 }
 
 impl<'a> Head<'a> {
@@ -191,6 +193,22 @@ impl<'a> Head<'a> {
     #[must_use]
     pub fn redirect(&self) -> Option<&'a str> {
         self.status.is_redirect().then(|| self.header("location"))?
+    }
+
+    /// Whether the connection persists after this response (RFC 9112,
+    /// section 9.3): no `close` option, and HTTP/1.1 or the `keep-alive`
+    /// option.
+    #[must_use]
+    pub fn persists(&self) -> bool {
+        !self.has_option("close") && (!self.http10 || self.has_option("keep-alive"))
+    }
+
+    /// Whether a `Connection` field names `option` (RFC 9110, section 7.6.1).
+    fn has_option(&self, option: &str) -> bool {
+        self.headers()
+            .filter(|(name, _)| same_name(name, "connection"))
+            .flat_map(|(_, value)| value.split(','))
+            .any(|token| same_name(trim(token), option))
     }
 }
 
@@ -260,6 +278,8 @@ pub struct Decoder<'b, const HEADERS: usize> {
     method: Method,
     /// The status, once the status line is read.
     status: Status,
+    /// Whether the status line named HTTP/1.0.
+    http10: bool,
     /// Where the reason phrase is.
     reason: Span,
     /// The fields.
@@ -287,6 +307,7 @@ impl<'b, const HEADERS: usize> Decoder<'b, HEADERS> {
             line: 0,
             method,
             status: Status(0),
+            http10: false,
             reason: Span::EMPTY,
             fields: [(Span::EMPTY, Span::EMPTY); HEADERS],
             count: 0,
@@ -305,6 +326,7 @@ impl<'b, const HEADERS: usize> Decoder<'b, HEADERS> {
             bytes: self.buffer,
             reason: self.reason,
             fields: self.fields.get(..self.count).unwrap_or(&[]),
+            http10: self.http10,
         })
     }
 
@@ -425,6 +447,7 @@ impl<'b, const HEADERS: usize> Decoder<'b, HEADERS> {
         if self.state == State::Status {
             let (status, reason) = parse_status(start, line)?;
             self.status = status;
+            self.http10 = line.starts_with(b"HTTP/1.0 ");
             self.reason = reason;
             self.state = State::Fields;
             return Ok(false);
@@ -454,6 +477,7 @@ impl<'b, const HEADERS: usize> Decoder<'b, HEADERS> {
             bytes: self.buffer,
             reason: self.reason,
             fields: self.fields.get(..self.count).unwrap_or(&[]),
+            http10: self.http10,
         };
         let mut encodings = head
             .headers()
