@@ -7,6 +7,14 @@ follows Keep a Changelog; the project follows Semantic Versioning.
 
 ### Added
 
+- `net-https`: `Session` carries requests one after another on one TLS
+  connection: `connect`, `send`, `close`; `exchange` is the three for one
+  request. `Session::into_buffers` and `Connection::into_buffers` of
+  `audhsos-tls` hand the buffers back for the next connection. `Session::is_open` holds after a response complete by its own
+  length that persists, with no byte after it. `net-http`: `Head::persists`
+  (RFC 9112, section 9.3). Tests run up to three requests on one session
+  against the test server of `audhsos-tls`.
+
 - `net-https`: `exchange` runs one HTTPS request over a caller's `Transport`
   and hands the response to a `Handler`; `audhsos-tls` carries it, `net-http`
   writes and decodes it. End of the transport before `close_notify` is
