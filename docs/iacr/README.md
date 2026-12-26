@@ -1,8 +1,9 @@
 # Reference documents: IACR
 
 One paper, because `crypto-ec` implements two of its algorithms. The
-complete formulas of the P-384 key exchange (D-199) are transcribed line
-by line from it, and a transcription is checkable only against its source.
+complete formulas of the P-384 key exchange (D-199) and of the ECDSA
+signatures (D-200) are transcribed line by line from it, and a
+transcription is checkable only against its source.
 
 Nothing here is compiled, linked, or read at run time. This is a document.
 Rule R8 of the safety policy is about dependencies and is untouched:
@@ -44,5 +45,5 @@ included.
 
 ## Who cites it
 
-`crates/crypto/ec/src/complete.rs`, D-199, and section 11.2 of
+`crates/crypto/ec/src/complete.rs`, D-199, D-200, and section 11.2 of
 [document 11](../11-cryptography-and-tls.md).

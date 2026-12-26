@@ -10,6 +10,7 @@
 
 mod anchors;
 mod certificate;
+mod ecdsa;
 mod name;
 mod parts;
 mod path;

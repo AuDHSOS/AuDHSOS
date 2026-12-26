@@ -6,14 +6,17 @@
 #![doc = include_str!("../README.md")]
 
 pub mod complete;
+pub mod ecdsa;
 pub mod ed25519;
 pub mod error;
 pub mod fe25519;
 pub mod jacobian;
 pub mod montgomery;
+pub(crate) mod nonce;
 pub mod p256;
 pub mod p384;
 pub mod scalar;
+pub mod secret;
 pub mod x25519;
 
 pub use ed25519::Point;

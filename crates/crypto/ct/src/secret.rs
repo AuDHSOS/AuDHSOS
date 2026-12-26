@@ -99,6 +99,25 @@ pub fn wipe_u64(words: &mut [u64]) {
     let _ = black_box(&words);
 }
 
+/// Overwrites `BYTES` bytes of the stack below the frame of the caller.
+///
+/// A function that computes with a secret leaves copies in the frames of
+/// its callees: spilled registers, moved values, return slots. Its caller
+/// has them overwritten when both calls come from one frame, so both start
+/// at the same address:
+///
+/// 1. the caller calls the function, which is `#[inline(never)]`;
+/// 2. the caller calls `wipe_stack` with at least the depth of the function
+///    and of everything it calls.
+///
+/// The zeros pass through [`core::hint::black_box`] and are as best effort
+/// as those of [`wipe`]. The caller needs `BYTES` bytes of free stack.
+#[inline(never)]
+pub fn wipe_stack<const BYTES: usize>() {
+    let mut area = [0u8; BYTES];
+    let _ = black_box(&mut area);
+}
+
 impl<const N: usize> Drop for Secret<N> {
     fn drop(&mut self) {
         self.clear();

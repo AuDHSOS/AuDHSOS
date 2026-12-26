@@ -216,13 +216,12 @@ impl Sha256 {
             if self.buffered < BLOCK_LEN {
                 return;
             }
-            let block = self.buffer;
-            self.compress(&block);
+            Sha256::compress(&mut self.state, &self.buffer);
             self.buffered = 0;
         }
         let (blocks, remainder) = rest.as_chunks::<BLOCK_LEN>();
         for block in blocks {
-            self.compress(block);
+            Sha256::compress(&mut self.state, block);
         }
         for (slot, byte) in self.buffer.iter_mut().zip(remainder) {
             *slot = *byte;
@@ -230,10 +229,12 @@ impl Sha256 {
         self.buffered = remainder.len();
     }
 
-    /// One application of the compression function.
-    fn compress(&mut self, block: &[u8; BLOCK_LEN]) {
+    /// One application of the compression function to `state`. The block is
+    /// borrowed, and the schedule, from which the block can be computed, is
+    /// overwritten: the block can hold a key.
+    fn compress(state: &mut [u32; 8], block: &[u8; BLOCK_LEN]) {
         let mut schedule = words(block);
-        let mut working = self.state;
+        let mut working = *state;
         let (constants, _) = K.as_chunks::<16>();
         let mut groups = constants.iter();
         if let Some(first) = groups.next() {
@@ -243,9 +244,11 @@ impl Sha256 {
             expand(&mut schedule);
             rounds(&mut working, &schedule, group);
         }
-        for (slot, value) in self.state.iter_mut().zip(working) {
+        for (slot, value) in state.iter_mut().zip(working) {
             *slot = slot.wrapping_add(value);
         }
+        wipe_u32(&mut schedule);
+        wipe_u32(&mut working);
     }
 }
 

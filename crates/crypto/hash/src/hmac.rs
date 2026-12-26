@@ -3,9 +3,9 @@
 
 //! HMAC from RFC 2104, over any hash of this crate.
 //!
-//! Invariants: the key never reaches a formatter; the padded key and the
-//! digest of an over-long key are overwritten before they go out of scope;
-//! the two hash states overwrite their chaining words on drop; verification
+//! Invariants: the key never reaches a formatter; the padded key, the
+//! digest of an over-long key, and the inner digest are overwritten before
+//! they go out of scope; the two hash states overwrite their chaining words on drop; verification
 //! compares tags in time that does not depend on where they differ.
 
 use crypto_ct::{Choice, ct_eq, wipe};
@@ -72,9 +72,10 @@ impl<H: Hash> Hmac<H> {
     /// The tag over the message.
     #[must_use]
     pub fn finish(self) -> H::Output {
-        let inner = self.inner.finish();
+        let mut inner = self.inner.finish();
         let mut outer = self.outer;
         outer.update(inner.as_ref());
+        wipe(inner.as_mut());
         outer.finish()
     }
 

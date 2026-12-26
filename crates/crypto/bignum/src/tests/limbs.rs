@@ -233,3 +233,50 @@ pub(crate) fn be_of(limbs: &[u64]) -> Vec<u8> {
         .flat_map(|limb| limb.to_be_bytes())
         .collect()
 }
+
+/// The code of `function` without comments, to the brace that ends it.
+fn body<'a>(source: &'a str, function: &str) -> Vec<&'a str> {
+    let (_, rest) = source.split_once(function).expect("the function exists");
+    let (body, _) = rest.split_once("\n}\n").expect("the function ends");
+    body.lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .collect()
+}
+
+/// A branch in the final subtraction changes no product, so no call can
+/// observe it. The guard reads the source, as those of `crypto-ct` do
+/// (D-190): the masked product is pinned, and the functions under it repeat
+/// over limbs, decide nothing, and index nothing.
+#[test]
+fn the_secret_product_has_no_branch() {
+    let source = include_str!("../limbs.rs");
+    assert_eq!(
+        body(source, "pub fn montgomery_secret("),
+        [
+            "let above = scan(a, b, modulus, n0inv, out);",
+            "let borrow = borrow_of(out, modulus);",
+            "let reduce = !Choice::is_zero_u64(above) | Choice::is_zero_u64(borrow);",
+            "subtract_masked(out, modulus, reduce.mask_u64());",
+        ]
+    );
+    for function in [
+        "pub fn add_limbs(",
+        "pub fn subtract(",
+        "fn borrow_of(",
+        "fn subtract_masked(",
+        "fn scan(",
+    ] {
+        for line in body(source, function) {
+            let decides = line
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|word| ["if", "match", "while", "return", "is_true", "then"].contains(&word));
+            let indexes = line.contains('[') || line.contains(".get");
+            assert!(
+                !decides && !indexes && !line.contains("&&") && !line.contains("||"),
+                "{function} {line}"
+            );
+        }
+    }
+}

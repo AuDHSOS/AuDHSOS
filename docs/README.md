@@ -95,13 +95,14 @@ client reads a key of its own from, [acm/](acm) for the one research
 paper a tool of this repository implements: NoREC, which `norec`
 compares an optimized query against an unoptimized one by, and
 [iacr/](iacr) for the complete addition formulas of the P-384 key
-exchange (D-199). Each
+exchange (D-199) and the ECDSA signatures, and [nist/](nist) for FIPS
+186-5, the signature standard `ecdsa::PrivateKey` follows (D-200). Each
 directory has a `README.md` naming what belongs there and how it is
 fetched. Nothing under them is compiled, linked, or read at run time.
 
 D-124 states what decides whether a document is kept: whether it can be
 obtained, not whether its licence permits the copy. `rfc/`, `oasis/`,
-`w3c/`, `ecma/`, `openssh/` and `adobe/` hold documents that may be
+`w3c/`, `ecma/`, `openssh/`, `adobe/` and `nist/` hold documents that may be
 redistributed, and so do the property and test files of `unicode/`,
 which the Unicode License v3 covers. `itu/`, `cipa/`, `ti/`, `uefi/`,
 `acm/`, `iacr/`, `microsoft/`, `iso/`, `x86-psabi/` and the seven annexes and reports of

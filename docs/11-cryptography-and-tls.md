@@ -91,7 +91,7 @@ group. `opendata.dwd.de` refuses every group but `secp384r1`, so the
 claim that `x25519` alone reaches every server did not hold. The scalar
 multiplication of that group is `crypto-ec::complete`: the complete
 formulas of Renes, Costello and Batina (`docs/iacr/2015-1060.pdf`,
-section 3.2, Algorithms 4 and 6) over the `_secret` field operations, a
+section 3.2, Algorithms 4 and 6) over masked field operations, a
 double and an add at every bit and the sum kept behind a mask. The
 verification arithmetic of `jacobian` is unchanged. `secp256r1` stays
 out: no server reached so far requires it.
@@ -117,7 +117,7 @@ takes `test-support` as a dev-dependency. Four carry a feature for the
 data their own tests and the tests above them need: `test-signing` on
 `crypto-ec` and on `crypto-rsa`, `test-certificates` on `audhsos-x509`,
 and `test-doubles` on `crypto-rng`. What `test-signing` holds on
-`crypto-ec` is ECDSA alone; Ed25519 signing is product surface (D-135). What `test-signing` holds on `crypto-rsa` is the variable-time `signing` module; `PrivateKey::sign_pkcs1` is product surface (D-197). None is enabled by a product build. No crate of this track is depended on by
+`crypto-ec` is `sign_digest` alone, for a certificate that pairs a curve with another hash; Ed25519 signing (D-135) and ECDSA signing (D-200) are product surface. What `test-signing` holds on `crypto-rsa` is the variable-time `signing` module; `PrivateKey::sign_pkcs1` is product surface (D-197). None is enabled by a product build. No crate of this track is depended on by
 the kernel; the dependency edges run from userland only, and from the
 network track of [document 12](12-parallel-work.md), which uses
 `crypto-rng` for initial sequence numbers and transaction ids (D-51).
@@ -140,6 +140,7 @@ pub fn ct_copy<const N: usize>(c: Choice, destination: &mut [u8; N], source: &[u
 pub fn wipe(bytes: &mut [u8]);
 pub fn wipe_u32(words: &mut [u32]);          // key words of a stream cipher
 pub fn wipe_u64(words: &mut [u64]);          // limbs and bit planes
+pub fn wipe_stack<const BYTES: usize>();     // dead frames of the callee before
 pub struct Secret<const N: usize>([u8; N]);  // Debug prints the length only
 ```
 
@@ -157,8 +158,10 @@ type system does not carry, such as the padded key inside HMAC.
 Every primitive that holds key material overwrites it: `ChaCha20`, `Aes`,
 `GHash`, `AesGcm`, `Poly1305`, `Sha256`, the SHA-512 core, and `Prk` on
 drop; `pow_secret`, the X25519 ladder, `sign`, and `expand` before they
-return. `Scalar` and `Fe` are `Copy`, cannot carry a `Drop`, and offer
-`clear` instead.
+return; `ecdsa::PrivateKey` its scalar on drop and the state of a signature
+before `sign` returns. `Scalar`, `Fe`, `SecretElement`, and
+`complete::Point` are `Copy`, cannot carry a `Drop`, and offer `clear`
+instead.
 
 `Secret<N>` has no `PartialEq`; comparison is `ct_eq`. Its `Drop`
 overwrites the bytes and passes the buffer through
@@ -285,14 +288,61 @@ throughout; AES-GCM follows. Tests: catalog 6.6.32.
   coordinates are not unique, so a comparison would answer a question the
   caller did not ask.
 
-ECDSA signature *creation* is not part of the product surface. It exists
-only behind the feature `test-signing`, deterministic per RFC 6979, used
-by the test certificate builder in 11.9 so that all test data is
-project-generated and reproducible. The feature is off in every non-test
-build and is rejected by the layering check outside test and xtask
-contexts.
+- `ecdsa.rs` and `nonce.rs`: ECDSA signature creation (D-200), FIPS 186-5,
+  section 6.4.1, with the nonce of RFC 6979, section 3.2. One
+  implementation is generic over the trait `Suite`, which binds a curve,
+  its order, and its hash.
 
-Ed25519 signing left that feature with D-135, because the Secure Shell
+```rust
+pub struct PrivateKey<S, N, BYTES, PUBLIC> { /* scalar, wiped on drop */ } // no Clone, Debug, PartialEq
+impl PrivateKey {
+    pub fn new(secret: &[u8; BYTES]) -> Result<PrivateKey, EcError>;       // refuses 0 and >= n
+    pub const fn public_key(&self) -> &[u8; PUBLIC];                       // 0x04, x, y
+    pub fn sign(&self, message: &[u8]) -> Result<([u8; BYTES], [u8; BYTES]), EcError>;
+}
+```
+
+| Type | Scheme of RFC 8446, section 4.2.3 | `BYTES` | `PUBLIC` |
+|------|-----------------------------------|---------|----------|
+| `p256::PrivateKey` | `ecdsa_secp256r1_sha256` | 32 | 65 |
+| `p384::PrivateKey` | `ecdsa_secp384r1_sha384` | 48 | 97 |
+
+  Key, nonce, inverse, and every value computed from them are
+  `SecretElement`s of `secret.rs`, a type apart from the `Element` of
+  verification and without its variable-time operations, so a secret that
+  reaches one does not compile. `Suite` is sealed. The README of the crate
+  lists each step with its operation.
+
+  Every nonce takes one doubling and one addition for each bit of the
+  order: the instructions executed are the same for every nonce. The time
+  is the same as far as the multiplier of the processor treats all operands
+  alike. An Apple M3 Max does not quite. Measured with fat LTO in three
+  runs of 3,000 multiplications per class, `k * G` over P-384 takes 710 to
+  725 µs; against a nonce without leading zero bits it is shorter by 0.2 to
+  1.6 µs with 128 or more of them, by 0.06, 0.07, and 0.5 µs with 8
+  (`t` = -1.4, -1.7, -2.7); with 64 it differed by at most 0.06 µs. One
+  multiplication scatters by 1.4 to 6.9 µs. Over P-256 no class differed by
+  more than 0.07 µs. Whether many signatures reveal the class with 8 bits,
+  which one nonce in 256 falls into, is not measured, nor is any other
+  processor.
+
+  `sign` verifies the signature before it returns it. `new` and `sign` run
+  the secret computation out of line and then overwrite 32 KiB of stack
+  (`crypto_ct::wipe_stack`), for a success and for a refusal. The feature
+  `test-signing` adds `sign_digest`, with which the builder of 11.9 signs a
+  P-256 certificate over SHA-384. The feature is off in every product
+  build: `cargo xtask check-layering` refuses a manifest that enables a
+  test feature outside its dev-dependencies, the one of the xtask excepted.
+
+`p384::ecdh` and `x25519` wipe the stack like `sign`: 24 KiB and 16 KiB,
+against a measured depth of at most 15.5 KB and 8.8 KB without
+optimization. In the image only `app-ssh` exchanges keys, with `x25519`, on
+a thread of 256 KiB (D-145). A debug image whose wipe was enlarged for the
+measurement passed the Secure Shell run with 96 KiB and overflowed with 128
+KiB, so 16 KiB leave at least 80 KiB. No program of the image runs the TLS
+client or a P-384 exchange; one that does needs the 24 KiB.
+
+Ed25519 signing became product surface with D-135, because the Secure Shell
 client of document 14 authenticates with a key of its own. What made the
 gate more than a `#[cfg]` is that the point and scalar arithmetic of that
 module was written for a verifier and branched on the bits it was given.
@@ -403,6 +453,11 @@ a root reaches a system often enough as a cross-signed certificate whose
 signature this system has no arithmetic for. What it does check is that
 the key is one this system can verify with, so that an unusable anchor is
 refused while the operator still holds the file (D-62).
+
+`encode_signature(r, s, out)` writes the DER `ECDSA-Sig-Value` of RFC 5480,
+appendix A, which RFC 8446, section 4.2.3 puts into a `CertificateVerify`.
+It is product surface for a server that signs with `ecdsa::PrivateKey`
+(D-200); the server role itself stays out of scope (11.2).
 
 Certificates for tests are built by `x509::builder` behind the feature
 `test-certificates`, which writes DER and signs with the `test-signing`

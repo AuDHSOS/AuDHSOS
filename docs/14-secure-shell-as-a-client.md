@@ -90,7 +90,7 @@ key. D-135 amends that for Ed25519: `sign` and `public_key` are product
 surface, and because the point and scalar arithmetic of that module was
 written for a verifier and branched on the bits it was given, the decision
 carries the masked multiplication that signing now runs on. ECDSA signing
-stays behind `test-signing`.
+followed with D-200.
 
 Every step is built. S1 to S7 are every layer of the protocol: the wire
 types, the binary packet, the identification string, the negotiation,

@@ -506,6 +506,13 @@ checked against: `crates/crypto/ec/src/tests/p256.rs` transcribes
 appendix A.2.5, and `the_rfc_6979_vectors_sign_and_verify_as_documented`
 is the test that reads it.
 
+**RFC 6979, section 3.2** — the nonce of `ecdsa::PrivateKey` (D-200), over
+both curves. The file was compared with the RFC Editor's on 2026-12-26 and
+is unchanged. The errata page lists two entries: 3812 (verified) adds to
+section 2.4 that `s = 0` calls for a new `k`, and 5963 (held) writes the
+initial `V` and `K` of section 3.2 as one hexadecimal number each. Neither
+changes a vector.
+
 Note what the appendix does not give: it states the order `q` but not
 `p`, `b`, or the generator, so a verifier tested against it is tested
 against RFC 5903 as well. The two are one vector set.

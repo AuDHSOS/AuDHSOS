@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Manuel Baesler and contributors
 
 //! The group of a short Weierstrass curve whose `a` is minus three, in
-//! homogeneous projective coordinates, for a secret scalar (D-199).
+//! homogeneous projective coordinates, for a secret scalar (D-199, D-200).
 //!
 //! A point is `(X : Y : Z)` with `x = X / Z` and `y = Y / Z`; `(0 : 1 : 0)`
 //! is the neutral element. The addition and the doubling are Algorithms 4
@@ -11,18 +11,17 @@
 //! operations serves every pair of points, the neutral element and `P + P`
 //! included, so no branch depends on a point.
 //!
-//! Every field operation here is a `_secret` one of
-//! [`mod@crate::montgomery`], and the multiplication adds at every bit and
+//! Every coordinate is a [`SecretElement`], and the multiplication adds at every bit and
 //! keeps the sum behind a mask, as `ed25519::Point::mul_secret` does (D-135).
 //! [`mod@crate::jacobian`] stays the arithmetic of verification.
 
 use crypto_ct::Choice;
 
 use crate::jacobian::Curve;
-use crate::montgomery::Element;
+use crate::secret::SecretElement;
 
 /// An element of the field of `C`.
-type Fp<C, const N: usize, const BYTES: usize> = Element<<C as Curve<N>>::Field, N, BYTES>;
+type Fp<C, const N: usize, const BYTES: usize> = SecretElement<<C as Curve<N>>::Field, N, BYTES>;
 
 /// A point of the curve `C` in homogeneous projective coordinates.
 #[derive(Clone, Copy, Debug)]
@@ -59,7 +58,10 @@ impl<C: Curve<N>, const N: usize, const BYTES: usize> Point<C, N, BYTES> {
     /// The point with affine coordinates `(x, y)`. The caller has checked
     /// the curve equation; [`crate::jacobian::Point::from_affine`] does.
     #[must_use]
-    pub const fn from_checked_affine(x: Fp<C, N, BYTES>, y: Fp<C, N, BYTES>) -> Point<C, N, BYTES> {
+    pub(crate) const fn from_checked_affine(
+        x: Fp<C, N, BYTES>,
+        y: Fp<C, N, BYTES>,
+    ) -> Point<C, N, BYTES> {
         Point {
             x,
             y,
@@ -79,49 +81,49 @@ impl<C: Curve<N>, const N: usize, const BYTES: usize> Point<C, N, BYTES> {
         let (x1, y1, z1) = (self.x, self.y, self.z);
         let (x2, y2, z2) = (other.x, other.y, other.z);
 
-        let mut t0 = x1.mul_secret(x2);
-        let mut t1 = y1.mul_secret(y2);
-        let mut t2 = z1.mul_secret(z2);
-        let mut t3 = x1.add_secret(y1);
-        let mut t4 = x2.add_secret(y2);
-        t3 = t3.mul_secret(t4);
-        t4 = t0.add_secret(t1);
-        t3 = t3.sub_secret(t4);
-        t4 = y1.add_secret(z1);
-        let mut x3 = y2.add_secret(z2);
-        t4 = t4.mul_secret(x3);
-        x3 = t1.add_secret(t2);
-        t4 = t4.sub_secret(x3);
-        x3 = x1.add_secret(z1);
-        let mut y3 = x2.add_secret(z2);
-        x3 = x3.mul_secret(y3);
-        y3 = t0.add_secret(t2);
-        y3 = x3.sub_secret(y3);
-        let mut z3 = b.mul_secret(t2);
-        x3 = y3.sub_secret(z3);
-        z3 = x3.add_secret(x3);
-        x3 = x3.add_secret(z3);
-        z3 = t1.sub_secret(x3);
-        x3 = t1.add_secret(x3);
-        y3 = b.mul_secret(y3);
-        t1 = t2.add_secret(t2);
-        t2 = t1.add_secret(t2);
-        y3 = y3.sub_secret(t2);
-        y3 = y3.sub_secret(t0);
-        t1 = y3.add_secret(y3);
-        y3 = t1.add_secret(y3);
-        t1 = t0.add_secret(t0);
-        t0 = t1.add_secret(t0);
-        t0 = t0.sub_secret(t2);
-        t1 = t4.mul_secret(y3);
-        t2 = t0.mul_secret(y3);
-        y3 = x3.mul_secret(z3);
-        y3 = y3.add_secret(t2);
-        x3 = t3.mul_secret(x3);
-        x3 = x3.sub_secret(t1);
-        z3 = t4.mul_secret(z3);
-        t1 = t3.mul_secret(t0);
-        z3 = z3.add_secret(t1);
+        let mut t0 = x1.mul(x2);
+        let mut t1 = y1.mul(y2);
+        let mut t2 = z1.mul(z2);
+        let mut t3 = x1.add(y1);
+        let mut t4 = x2.add(y2);
+        t3 = t3.mul(t4);
+        t4 = t0.add(t1);
+        t3 = t3.sub(t4);
+        t4 = y1.add(z1);
+        let mut x3 = y2.add(z2);
+        t4 = t4.mul(x3);
+        x3 = t1.add(t2);
+        t4 = t4.sub(x3);
+        x3 = x1.add(z1);
+        let mut y3 = x2.add(z2);
+        x3 = x3.mul(y3);
+        y3 = t0.add(t2);
+        y3 = x3.sub(y3);
+        let mut z3 = b.mul(t2);
+        x3 = y3.sub(z3);
+        z3 = x3.add(x3);
+        x3 = x3.add(z3);
+        z3 = t1.sub(x3);
+        x3 = t1.add(x3);
+        y3 = b.mul(y3);
+        t1 = t2.add(t2);
+        t2 = t1.add(t2);
+        y3 = y3.sub(t2);
+        y3 = y3.sub(t0);
+        t1 = y3.add(y3);
+        y3 = t1.add(y3);
+        t1 = t0.add(t0);
+        t0 = t1.add(t0);
+        t0 = t0.sub(t2);
+        t1 = t4.mul(y3);
+        t2 = t0.mul(y3);
+        y3 = x3.mul(z3);
+        y3 = y3.add(t2);
+        x3 = t3.mul(x3);
+        x3 = x3.sub(t1);
+        z3 = t4.mul(z3);
+        t1 = t3.mul(t0);
+        z3 = z3.add(t1);
 
         Point {
             x: x3,
@@ -136,40 +138,40 @@ impl<C: Curve<N>, const N: usize, const BYTES: usize> Point<C, N, BYTES> {
         let b = Fp::<C, N, BYTES>::from_montgomery(C::B);
         let (x, y, z) = (self.x, self.y, self.z);
 
-        let mut t0 = x.square_secret();
-        let t1 = y.square_secret();
-        let mut t2 = z.square_secret();
-        let mut t3 = x.mul_secret(y);
-        t3 = t3.add_secret(t3);
-        let mut z3 = x.mul_secret(z);
-        z3 = z3.add_secret(z3);
-        let mut y3 = b.mul_secret(t2);
-        y3 = y3.sub_secret(z3);
-        let mut x3 = y3.add_secret(y3);
-        y3 = x3.add_secret(y3);
-        x3 = t1.sub_secret(y3);
-        y3 = t1.add_secret(y3);
-        y3 = x3.mul_secret(y3);
-        x3 = x3.mul_secret(t3);
-        t3 = t2.add_secret(t2);
-        t2 = t2.add_secret(t3);
-        z3 = b.mul_secret(z3);
-        z3 = z3.sub_secret(t2);
-        z3 = z3.sub_secret(t0);
-        t3 = z3.add_secret(z3);
-        z3 = z3.add_secret(t3);
-        t3 = t0.add_secret(t0);
-        t0 = t3.add_secret(t0);
-        t0 = t0.sub_secret(t2);
-        t0 = t0.mul_secret(z3);
-        y3 = y3.add_secret(t0);
-        t0 = y.mul_secret(z);
-        t0 = t0.add_secret(t0);
-        z3 = t0.mul_secret(z3);
-        x3 = x3.sub_secret(z3);
-        z3 = t0.mul_secret(t1);
-        z3 = z3.add_secret(z3);
-        z3 = z3.add_secret(z3);
+        let mut t0 = x.square();
+        let t1 = y.square();
+        let mut t2 = z.square();
+        let mut t3 = x.mul(y);
+        t3 = t3.add(t3);
+        let mut z3 = x.mul(z);
+        z3 = z3.add(z3);
+        let mut y3 = b.mul(t2);
+        y3 = y3.sub(z3);
+        let mut x3 = y3.add(y3);
+        y3 = x3.add(y3);
+        x3 = t1.sub(y3);
+        y3 = t1.add(y3);
+        y3 = x3.mul(y3);
+        x3 = x3.mul(t3);
+        t3 = t2.add(t2);
+        t2 = t2.add(t3);
+        z3 = b.mul(z3);
+        z3 = z3.sub(t2);
+        z3 = z3.sub(t0);
+        t3 = z3.add(z3);
+        z3 = z3.add(t3);
+        t3 = t0.add(t0);
+        t0 = t3.add(t0);
+        t0 = t0.sub(t2);
+        t0 = t0.mul(z3);
+        y3 = y3.add(t0);
+        t0 = y.mul(z);
+        t0 = t0.add(t0);
+        z3 = t0.mul(z3);
+        x3 = x3.sub(z3);
+        z3 = t0.mul(t1);
+        z3 = z3.add(z3);
+        z3 = z3.add(z3);
 
         Point {
             x: x3,
@@ -184,15 +186,27 @@ impl<C: Curve<N>, const N: usize, const BYTES: usize> Point<C, N, BYTES> {
     #[must_use]
     pub fn mul_secret(self, scalar: &[u8; BYTES]) -> Point<C, N, BYTES> {
         let mut result = Point::identity();
+        let mut sum = Point::identity();
         for byte in scalar {
             for shift in (0..8u32).rev() {
                 result = result.double();
-                let sum = result.add(self);
+                sum = result.add(self);
                 let bit = Choice::from_lsb(byte.wrapping_shr(shift));
                 result = Point::select(bit, sum, result);
             }
         }
+        // The last sum beside the result tells the last bit.
+        sum.clear();
         result
+    }
+
+    /// Overwrites the coordinates. `Z` depends on the scalar beyond what
+    /// the affine point tells, so the holder clears the point after
+    /// [`Point::to_affine_secret`].
+    pub fn clear(&mut self) {
+        self.x.clear();
+        self.y.clear();
+        self.z.clear();
     }
 
     /// `a` when `choice` is true, `b` otherwise, without a branch.
@@ -208,11 +222,10 @@ impl<C: Curve<N>, const N: usize, const BYTES: usize> Point<C, N, BYTES> {
     /// whose coordinates are then zero.
     #[must_use]
     pub fn to_affine_secret(self) -> (Fp<C, N, BYTES>, Fp<C, N, BYTES>, Choice) {
-        let inverse = self.z.invert_secret();
-        (
-            self.x.mul_secret(inverse),
-            self.y.mul_secret(inverse),
-            self.z.is_zero_secret(),
-        )
+        let mut inverse = self.z.invert();
+        let x = self.x.mul(inverse);
+        let y = self.y.mul(inverse);
+        inverse.clear();
+        (x, y, self.z.is_zero())
     }
 }

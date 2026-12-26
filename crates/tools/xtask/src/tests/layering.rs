@@ -3,7 +3,9 @@
 
 //! Tests of `crate::layering`.
 
-use crate::layering::{Edge, check_edges, package_name, parse_tree, workspace_members};
+use crate::layering::{
+    Edge, check_edges, enabled_test_features, package_name, parse_tree, workspace_members,
+};
 use std::collections::BTreeSet;
 
 const TREE: &str = "\
@@ -65,4 +67,37 @@ fn workspace_members_and_package_names_are_parsed() {
     assert_eq!(package_name(package).as_deref(), Some("audhsos-abi"));
     assert_eq!(package_name("[dependencies]\nname = \"x\"\n"), None);
     assert_eq!(package_name("[package]\nname \"x\"\n"), None);
+}
+
+#[test]
+fn a_test_feature_of_a_product_build_is_found() {
+    let manifest = "\
+[features]
+default = [\"test-signing\"]
+test-certificates = [\"crypto-ec/test-signing\"]
+extra = [
+    \"crypto-ec/test-signing\",
+]
+test-signing = []
+
+[dependencies]
+crypto-ec = { workspace = true, features = [\"test-signing\"] }
+# crypto-ec = { workspace = true, features = [\"test-signing\"] }
+crypto-hash.workspace = true
+
+[target.x86_64-unknown-none.dependencies.crypto-rng]
+features = [\"test-doubles\"]
+
+[dev-dependencies]
+crypto-ec = { workspace = true, features = [\"test-signing\"] }
+";
+    assert_eq!(
+        enabled_test_features(manifest),
+        [
+            "default = [\"test-signing\"]",
+            "\"crypto-ec/test-signing\",",
+            "crypto-ec = { workspace = true, features = [\"test-signing\"] }",
+            "features = [\"test-doubles\"]",
+        ]
+    );
 }

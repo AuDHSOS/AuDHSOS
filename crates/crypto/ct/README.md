@@ -20,7 +20,9 @@ constants and the operators need none. Neither `Choice` nor
 
 `wipe`, `wipe_u32`, and `wipe_u64` are the same erase for a buffer that
 cannot be a `Secret`: the padded key inside HMAC, the key words of a
-stream cipher, the limb arrays of a modular exponentiation.
+stream cipher, the limb arrays of a modular exponentiation. `wipe_stack`
+overwrites the dead frames a call left below its caller, where the copies
+of the compiler lie that no variable names.
 
 One limit is honest rather than hidden. Erasing memory reliably needs a
 volatile write, and a crate that forbids `unsafe` has none. `Secret<N>`
