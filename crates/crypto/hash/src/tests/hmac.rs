@@ -214,3 +214,19 @@ fn a_key_longer_than_one_block_still_matches_its_digest_as_a_key() {
         "the digest of the key is wiped after it is padded, not before"
     );
 }
+
+/// A missing wipe changes no tag, so the guard reads the source, as those
+/// of `crypto-ct` do (D-190): the schedule and the working words of both
+/// compression functions, and the inner digest.
+#[test]
+fn what_a_key_passes_through_is_wiped() {
+    for (source, line) in [
+        (include_str!("../sha256.rs"), "wipe_u32(&mut schedule);"),
+        (include_str!("../sha256.rs"), "wipe_u32(&mut working);"),
+        (include_str!("../sha512.rs"), "wipe_u64(&mut schedule);"),
+        (include_str!("../sha512.rs"), "wipe_u64(&mut working);"),
+        (include_str!("../hmac.rs"), "wipe(inner.as_mut());"),
+    ] {
+        assert!(source.contains(line), "{line}");
+    }
+}

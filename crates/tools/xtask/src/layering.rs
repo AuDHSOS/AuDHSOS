@@ -2,15 +2,17 @@
 // Copyright (C) 2026 Manuel Baesler and contributors
 
 //! The layering check: dependency edges against the policy, the
-//! `forbid(unsafe_code)` attribute in logic crates, and the absence of
-//! assembly files.
+//! `forbid(unsafe_code)` attribute in logic crates, the test features of
+//! product dependencies, and the absence of assembly files.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::error::Error;
 use crate::fs;
-use crate::policy::{ASSEMBLY_EXTENSIONS, CRATES, DEV_DEPENDENCIES, Kind, find};
+use crate::policy::{
+    ASSEMBLY_EXTENSIONS, CRATES, DEV_DEPENDENCIES, Kind, TEST_FEATURE_USER, TEST_FEATURES, find,
+};
 use crate::process::Cmd;
 use crate::unsafe_budget;
 
@@ -32,6 +34,7 @@ pub(crate) fn check(root: &Path) -> Result<Vec<String>, Error> {
     let dev = cargo_tree(root, "dev", Some(1))?;
     violations.extend(check_edges(&parse_tree(&dev), true));
     violations.extend(check_crate_roots(root)?);
+    violations.extend(check_test_features(root)?);
     violations.extend(check_assembly(root)?);
     Ok(violations)
 }
@@ -230,6 +233,52 @@ fn check_crate_roots(root: &Path) -> Result<Vec<String>, Error> {
         }
     }
     Ok(violations)
+}
+
+/// No manifest but the one of [`TEST_FEATURE_USER`] enables a test feature
+/// outside its dev-dependencies.
+fn check_test_features(root: &Path) -> Result<Vec<String>, Error> {
+    let mut violations = Vec::new();
+    for krate in CRATES.iter().filter(|c| c.name != TEST_FEATURE_USER) {
+        let manifest = fs::read(&root.join(krate.path).join("Cargo.toml"))?;
+        for line in enabled_test_features(&manifest) {
+            violations.push(format!(
+                "`{}` enables a test feature in a product build: `{line}`",
+                krate.name
+            ));
+        }
+    }
+    Ok(violations)
+}
+
+/// The lines of a manifest that enable one of [`TEST_FEATURES`] for a
+/// product build: in a dependency table other than the dev one, or in a
+/// feature that is not a test feature itself, such as `default`.
+pub(crate) fn enabled_test_features(manifest: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut section = "";
+    let mut feature = "";
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            section = line;
+            continue;
+        }
+        if let Some((key, _)) = line.split_once('=') {
+            feature = key.trim();
+        }
+        let product = if section == "[features]" {
+            !TEST_FEATURES.contains(&feature)
+        } else {
+            section.contains("dependencies") && !section.contains("dev-dependencies")
+        };
+        let names = TEST_FEATURES.iter().any(|name| {
+            line.contains(&format!("\"{name}\"")) || line.contains(&format!("/{name}\""))
+        });
+        if product && names && !line.starts_with('#') {
+            lines.push(line.to_owned());
+        }
+    }
+    lines
 }
 
 /// Every crate root of a package: its library or its binary, and every

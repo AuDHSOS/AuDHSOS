@@ -10,10 +10,21 @@
 //! curve up from the A.2.5 the P-256 file reads.
 
 use crate::error::EcError;
+use crate::p384::PrivateKey;
 use crate::p384::field::{Element, Order, Prime};
 use crate::p384::point::Point;
-use crate::p384::{public_key, sign};
+use crate::secret::SecretElement;
 use crate::tests::{hex, unhex, unhex48};
+
+/// The public key of `secret`.
+fn public_key(secret: &[u8; 48]) -> Result<[u8; 97], EcError> {
+    PrivateKey::new(secret).map(|key| *key.public_key())
+}
+
+/// The signature of `digest` under `secret`.
+fn sign(secret: &[u8; 48], digest: &[u8; 48]) -> Result<([u8; 48], [u8; 48]), EcError> {
+    PrivateKey::new(secret)?.sign_digest(digest)
+}
 
 /// The field prime, `2^384 - 2^128 - 2^96 + 2^32 - 1`.
 const PRIME_BYTES: &str = "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe\
@@ -463,7 +474,7 @@ type SecretPoint = crate::complete::Point<crate::p384::point::P384, 6, 48>;
 /// the neutral element.
 fn secret_affine(point: SecretPoint) -> Option<([u8; 48], [u8; 48])> {
     let (x, y, identity) = point.to_affine_secret();
-    (!identity.is_true()).then(|| (x.to_bytes_secret(), y.to_bytes_secret()))
+    (!identity.is_true()).then(|| (x.to_bytes(), y.to_bytes()))
 }
 
 /// The scalar `value`, big-endian.
@@ -487,15 +498,17 @@ fn the_secret_field_operations_agree_with_the_public_ones() {
         Element::<Prime>::from_canonical(&bytes).expect("one below the prime")
     };
     for a in values.iter().copied().chain([near_prime]) {
+        let x = SecretElement::from(a);
         for b in values.iter().copied().chain([near_prime]) {
-            assert_eq!(a.add_secret(b), a.add(b));
-            assert_eq!(a.sub_secret(b), a.sub(b));
-            assert_eq!(a.mul_secret(b), a.mul(b));
+            let y = SecretElement::from(b);
+            assert_eq!(x.add(y).to_bytes(), a.add(b).to_bytes());
+            assert_eq!(x.sub(y).to_bytes(), a.sub(b).to_bytes());
+            assert_eq!(x.mul(y).to_bytes(), a.mul(b).to_bytes());
         }
-        assert_eq!(a.square_secret(), a.square());
-        assert_eq!(a.invert_secret(), a.invert());
-        assert_eq!(a.to_bytes_secret(), a.to_bytes());
-        assert_eq!(a.is_zero_secret().is_true(), a.is_zero());
+        assert_eq!(x.square().to_bytes(), a.square().to_bytes());
+        assert_eq!(x.invert().to_bytes(), a.invert().to_bytes());
+        assert_eq!(x.to_bytes(), a.to_bytes());
+        assert_eq!(x.is_zero().is_true(), a.is_zero());
     }
 }
 
@@ -549,7 +562,7 @@ fn the_complete_formulas_agree_with_the_jacobian_ones() {
     let (gx, gy) = Point::generator()
         .to_affine()
         .expect("the generator is a point");
-    let negated = SecretPoint::from_checked_affine(gx, gy.neg());
+    let negated = SecretPoint::from_checked_affine(gx.into(), gy.neg().into());
     assert_eq!(secret_affine(generator.add(negated)), None);
 }
 

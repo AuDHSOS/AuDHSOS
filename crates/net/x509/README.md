@@ -22,6 +22,10 @@ constraints, no policy processing. Document 11, section 11.9, says why,
 and section 11.14 lists what the track waited on and what filled each
 row.
 
+`encode_signature` writes the two integers of an ECDSA signature as the
+`ECDSA-Sig-Value` of RFC 5480, the form a `CertificateVerify` and a
+certificate carry. It is the one encoder outside the test builder (D-200).
+
 ## Anchors
 
 `anchors` is the table an image carries: the tool that writes the image

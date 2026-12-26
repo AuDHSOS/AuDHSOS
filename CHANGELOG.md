@@ -7,6 +7,31 @@ follows Keep a Changelog; the project follows Semantic Versioning.
 
 ### Added
 
+- `crypto-ec`: `ecdsa::PrivateKey`, ECDSA signing as product surface over
+  P-256 with SHA-256 (`p256::PrivateKey`) and P-384 with SHA-384
+  (`p384::PrivateKey`): FIPS 186-5, section 6.4.1 with the nonce of RFC
+  6979, on the complete formulas and masked field operations of the P-384
+  key exchange. Each signature is verified before it is returned; a refused
+  one is wiped, and so is the stack of the computation
+  (`crypto_ct::wipe_stack`), also after `p384::ecdh` and `x25519`. A
+  secret field element is a `SecretElement`, which has no variable-time
+  operation. The variable-time `sign` and
+  `public_key` of both curves are gone; `test-signing` adds `sign_digest`
+  alone. The range check of `p384::ecdh` is the masked one of the signer.
+  `crypto-hash` compresses a buffered block without copying it and wipes
+  the message schedule and the inner digest of HMAC. `check-layering`
+  refuses a test feature in a product manifest. `audhsos-x509`:
+  `encode_signature` writes the DER `ECDSA-Sig-Value`. `docs/nist/` holds
+  FIPS 186-5 (D-200).
+
+- `net-https`: `Session` carries requests one after another on one TLS
+  connection: `connect`, `send`, `close`; `exchange` is the three for one
+  request. `Session::into_buffers` and `Connection::into_buffers` of
+  `audhsos-tls` hand the buffers back for the next connection. `Session::is_open` holds after a response complete by its own
+  length that persists, with no byte after it. `net-http`: `Head::persists`
+  (RFC 9112, section 9.3). Tests run up to three requests on one session
+  against the test server of `audhsos-tls`.
+
 - `net-https`: `exchange` runs one HTTPS request over a caller's `Transport`
   and hands the response to a `Handler`; `audhsos-tls` carries it, `net-http`
   writes and decodes it. End of the transport before `close_notify` is

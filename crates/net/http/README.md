@@ -39,3 +39,7 @@ Redirects are reported and never followed. A redirect is a decision about
 what the caller is willing to fetch and from where, and a client that
 follows one on its own has made that decision for it. There are no content
 encodings in this version (D-50).
+
+`Head::persists` says whether the connection persists after a response
+(RFC 9112, section 9.3): no `close` option, and HTTP/1.1 or the
+`keep-alive` option.

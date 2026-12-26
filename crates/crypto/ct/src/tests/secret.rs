@@ -112,3 +112,13 @@ fn wiping_an_empty_slice_changes_nothing() {
     crate::wipe_u32(&mut []);
     crate::wipe_u64(&mut []);
 }
+
+/// `wipe_stack` returns nothing a test could look at, and safe code cannot
+/// read a dead frame; the guard reads the source.
+#[test]
+fn the_stack_wipe_keeps_its_barrier_and_its_frame() {
+    crate::wipe_stack::<64>();
+    let source = include_str!("../secret.rs");
+    assert!(source.contains("#[inline(never)]\npub fn wipe_stack<"));
+    assert!(source.contains("let _ = black_box(&mut area);"));
+}

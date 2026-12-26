@@ -124,7 +124,7 @@ fuzz entry point is project code.
 | Check | Command | Runs |
 |-------|---------|------|
 | Lints | `cargo xtask lint` (`rustfmt --check`, `clippy` with the workspace lint set, `deny(warnings)`, SPDX headers, the barrier options of R11) | every push |
-| Layering, forbids, assembly files | `cargo xtask check-layering` | every push |
+| Layering, forbids, test features of product manifests, assembly files | `cargo xtask check-layering` | every push |
 | External code | `cargo xtask check-deps` | every push |
 | Unsafe budget | `cargo xtask unsafe-budget` | every push |
 | Statics of the kernel in the `.bss` | `cargo xtask kernel-sections` over the section table of the built kernel | every push |

@@ -9,7 +9,7 @@ pub mod error;
 pub mod exchange;
 
 pub use error::HttpsError;
-pub use exchange::{Buffers, Handler, MAX_FIELDS, Refused, Transport, exchange};
+pub use exchange::{Buffers, Handler, MAX_FIELDS, Refused, Session, Transport, exchange};
 
 #[cfg(test)]
 mod tests;

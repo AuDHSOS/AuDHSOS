@@ -557,3 +557,46 @@ fn no_byte_stream_and_no_split_makes_the_decoder_panic() {
         },
     );
 }
+
+/// Whether the connection persists after `response`, read whole.
+fn persists(response: &[u8]) -> bool {
+    let mut buffer = [0u8; 4096];
+    let mut decoder = Decoder::<16>::new(&mut buffer, Method::Get);
+    let mut rest = response;
+    while decoder.head().is_none() {
+        let (used, _) = decoder.feed(rest).expect("a well formed head");
+        rest = rest.get(used..).unwrap_or(&[]);
+    }
+    decoder.head().is_some_and(|head| head.persists())
+}
+
+#[test]
+fn a_connection_persists_unless_close_or_http_1_0_without_keep_alive() {
+    let cases: [(&[u8], bool); 8] = [
+        (b"HTTP/1.1 200 OK\r\n\r\n", true),
+        (b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", false),
+        (
+            b"HTTP/1.1 200 OK\r\nConnection: Upgrade, Close\r\n\r\n",
+            false,
+        ),
+        (
+            b"HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nConnection: close\r\n\r\n",
+            false,
+        ),
+        (b"HTTP/1.1 200 OK\r\nConnection: closed\r\n\r\n", true),
+        (b"HTTP/1.0 200 OK\r\n\r\n", false),
+        (b"HTTP/1.0 200 OK\r\nConnection: Keep-Alive\r\n\r\n", true),
+        (
+            b"HTTP/1.0 200 OK\r\nConnection: keep-alive, close\r\n\r\n",
+            false,
+        ),
+    ];
+    for (response, expected) in cases {
+        assert_eq!(
+            persists(response),
+            expected,
+            "{}",
+            String::from_utf8_lossy(response)
+        );
+    }
+}

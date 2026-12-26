@@ -13,11 +13,14 @@
 //! which is what makes the ladder safe against small-order peer values in
 //! the first place.
 //!
+//! Invariant: [`base_point`] and [`x25519`] overwrite the stack the ladder
+//! used, where copies of the values below lie that no variable names.
+//!
 //! Invariant: the clamped scalar, the four working registers, and the
 //! intermediates of the last round are overwritten before the ladder
 //! returns; those intermediates alone recompute the shared secret.
 
-use crypto_ct::{Choice, wipe};
+use crypto_ct::{Choice, wipe, wipe_stack};
 
 use crate::error::EcError;
 use crate::fe25519::Fe;
@@ -27,6 +30,12 @@ pub const SCALAR_LEN: usize = 32;
 /// Bytes of a public value.
 pub const PUBLIC_LEN: usize = 32;
 
+/// Bytes of stack [`base_point`] and [`x25519`] overwrite after the ladder.
+///
+/// Measured depth of the ladder with every callee, on `AArch64` and x86-64:
+/// at most 2.4 KB optimized and 8.8 KB not optimized.
+const STACK: usize = 16 * 1024;
+
 /// The `u` coordinate of the base point, which is nine.
 const BASE: u8 = 9;
 
@@ -35,7 +44,9 @@ const BASE: u8 = 9;
 pub fn base_point(scalar: &[u8; SCALAR_LEN]) -> [u8; PUBLIC_LEN] {
     let mut base = [0u8; PUBLIC_LEN];
     base[0] = BASE;
-    ladder(scalar, &base)
+    let public = ladder(scalar, &base);
+    wipe_stack::<STACK>();
+    public
 }
 
 /// The shared value of `scalar` and the peer's `point`.
@@ -50,6 +61,18 @@ pub fn x25519(
     scalar: &[u8; SCALAR_LEN],
     point: &[u8; PUBLIC_LEN],
 ) -> Result<[u8; PUBLIC_LEN], EcError> {
+    let shared = multiply_peer(scalar, point);
+    wipe_stack::<STACK>();
+    shared
+}
+
+/// The body of [`x25519`]. Kept out of line, so that its frames lie where
+/// [`wipe_stack`] writes.
+#[inline(never)]
+fn multiply_peer(
+    scalar: &[u8; SCALAR_LEN],
+    point: &[u8; PUBLIC_LEN],
+) -> Result<[u8; PUBLIC_LEN], EcError> {
     let shared = ladder(scalar, point);
     let mut difference = 0u8;
     for byte in shared {
@@ -61,11 +84,12 @@ pub fn x25519(
     Ok(shared)
 }
 
-/// The Montgomery ladder.
+/// The Montgomery ladder. Kept out of line, as [`multiply_peer`] is.
 #[expect(
     clippy::many_single_char_names,
     reason = "the working values are named as in RFC 7748, section 5"
 )]
+#[inline(never)]
 fn ladder(scalar: &[u8; SCALAR_LEN], point: &[u8; PUBLIC_LEN]) -> [u8; PUBLIC_LEN] {
     let mut clamped = clamp(scalar);
     let x1 = Fe::from_bytes(point);

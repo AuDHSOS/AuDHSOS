@@ -9,15 +9,18 @@
 //! X.509 subject public key holds for this curve.
 //!
 //! Verification handles public values only, so this module branches on
-//! them freely. Signing exists for test data alone, is deterministic per
-//! RFC 6979, and therefore needs no randomness.
+//! them freely. Signing is [`PrivateKey`], whose key and nonce are secret
+//! and whose arithmetic is [`mod@crate::complete`] and the
+//! operations of [`crate::secret::SecretElement`] (D-200).
 
 pub mod field;
 pub mod point;
 
-use field::{Element, Order};
-use point::Point;
+use crypto_hash::Sha256;
+use field::{Element, LIMBS, Order};
+use point::{P256, Point};
 
+use crate::ecdsa::{self, Suite};
 use crate::error::EcError;
 
 /// Bytes of an uncompressed public key.
@@ -127,105 +130,27 @@ fn scalar_of_digest(digest: &[u8]) -> Scalar {
     Scalar::from_bytes_reduced(&bytes)
 }
 
-/// The public key of `secret`.
-///
-/// # Errors
-///
-/// [`EcError::InvalidScalar`] when the secret is zero or not below the
-/// group order.
-#[cfg(any(test, feature = "test-signing"))]
-pub fn public_key(secret: &[u8; SCALAR_LEN]) -> Result<[u8; PUBLIC_LEN], EcError> {
-    let scalar = Scalar::from_canonical(secret).ok_or(EcError::InvalidScalar)?;
-    if scalar.is_zero() {
-        return Err(EcError::InvalidScalar);
-    }
-    let (x, y) = Point::generator()
-        .mul(secret)
-        .to_affine()
-        .ok_or(EcError::InvalidScalar)?;
+impl ecdsa::sealed::Sealed for P256 {}
 
-    let mut encoded = [0u8; PUBLIC_LEN];
-    encoded[0] = UNCOMPRESSED;
-    for (slot, byte) in encoded.iter_mut().skip(1).zip(x.to_bytes()) {
-        *slot = byte;
+/// P-256 with SHA-256: the TLS signature scheme `ecdsa_secp256r1_sha256`.
+impl Suite<LIMBS, SCALAR_LEN> for P256 {
+    type Order = Order;
+    type Hash = Sha256;
+    type PublicKey = PublicKey;
+
+    fn parse(encoded: &[u8]) -> Result<PublicKey, EcError> {
+        PublicKey::from_sec1(encoded)
     }
-    for (slot, byte) in encoded.iter_mut().skip(33).zip(y.to_bytes()) {
-        *slot = byte;
+
+    fn verify(
+        key: PublicKey,
+        digest: &[u8; SCALAR_LEN],
+        r: &[u8; SCALAR_LEN],
+        s: &[u8; SCALAR_LEN],
+    ) -> Result<(), EcError> {
+        key.verify(digest, r, s)
     }
-    Ok(encoded)
 }
 
-/// The signature of `digest` under `secret`, with the nonce derived from
-/// both as RFC 6979 prescribes.
-///
-/// Signing exists for the test data of this repository and is compiled
-/// into product builds by no feature.
-///
-/// # Errors
-///
-/// [`EcError::InvalidScalar`] when the secret is zero or not below the
-/// group order, or when the derivation finds no usable nonce, which needs
-/// more failures in a row than the construction can produce.
-#[cfg(any(test, feature = "test-signing"))]
-pub fn sign(
-    secret: &[u8; SCALAR_LEN],
-    digest: &[u8; SCALAR_LEN],
-) -> Result<([u8; SCALAR_LEN], [u8; SCALAR_LEN]), EcError> {
-    use crypto_hash::{Hmac, Sha256};
-
-    let x = Scalar::from_canonical(secret).ok_or(EcError::InvalidScalar)?;
-    if x.is_zero() {
-        return Err(EcError::InvalidScalar);
-    }
-    let e = scalar_of_digest(digest);
-
-    // The generator of RFC 6979, section 3.2.
-    let mut v = [0x01u8; 32];
-    let mut k = [0x00u8; 32];
-    for separator in [0x00u8, 0x01] {
-        let mut mac = Hmac::<Sha256>::new(&k);
-        mac.update(&v);
-        mac.update(&[separator]);
-        mac.update(secret);
-        mac.update(&e.to_bytes());
-        k = mac.finish();
-        v = Hmac::<Sha256>::tag(&k, &v);
-    }
-
-    for _ in 0..64 {
-        v = Hmac::<Sha256>::tag(&k, &v);
-        if let Some(candidate) = Scalar::from_canonical(&v)
-            && !candidate.is_zero()
-            && let Some(signature) = attempt(candidate, x, e, &v)
-        {
-            return Ok(signature);
-        }
-        let mut mac = Hmac::<Sha256>::new(&k);
-        mac.update(&v);
-        mac.update(&[0x00]);
-        k = mac.finish();
-        v = Hmac::<Sha256>::tag(&k, &v);
-    }
-    Err(EcError::InvalidScalar)
-}
-
-/// One attempt at a signature with the nonce `nonce`, whose big-endian
-/// encoding is `nonce_bytes`.
-#[cfg(any(test, feature = "test-signing"))]
-fn attempt(
-    nonce: Scalar,
-    secret: Scalar,
-    digest: Scalar,
-    nonce_bytes: &[u8; SCALAR_LEN],
-) -> Option<([u8; SCALAR_LEN], [u8; SCALAR_LEN])> {
-    let (x, _) = Point::generator().mul(nonce_bytes).to_affine()?;
-    let r = Scalar::from_bytes_reduced(&x.to_bytes());
-    if r.is_zero() {
-        return None;
-    }
-    let s = nonce.invert().mul(digest.add(r.mul(secret)));
-    if s.is_zero() {
-        return None;
-    }
-    Some((r.to_bytes(), s.to_bytes()))
-}
+/// A private key of ECDSA over P-256 with SHA-256.
+pub type PrivateKey = ecdsa::PrivateKey<P256, LIMBS, SCALAR_LEN, PUBLIC_LEN>;

@@ -15,12 +15,13 @@
 
 use audhsos_time::CivilTime;
 use crypto_ec::{ed25519, p256, p384};
-use crypto_hash::{Sha256, Sha384};
+use crypto_hash::Sha384;
 use crypto_rsa::signing::{sign_pkcs1, sign_pss};
 use crypto_rsa::{HashId, PublicKey as RsaKey};
 
 use crate::algorithm::SignatureAlgorithm;
 use crate::certificate::BasicConstraints;
+use crate::ecdsa::encode_signature;
 use crate::error::X509Error;
 use crate::oid;
 
@@ -168,16 +169,16 @@ impl TestKey {
                 Ok((bytes, 32))
             }
             TestKey::EcdsaSha256(secret) | TestKey::EcdsaSha384(secret) => {
-                let public = p256::public_key(&secret).map_err(|_| X509Error::BadPublicKey)?;
-                for (slot, byte) in bytes.iter_mut().zip(public) {
-                    *slot = byte;
+                let key = p256::PrivateKey::new(&secret).map_err(|_| X509Error::BadPublicKey)?;
+                for (slot, byte) in bytes.iter_mut().zip(key.public_key()) {
+                    *slot = *byte;
                 }
                 Ok((bytes, 65))
             }
             TestKey::EcdsaP384Sha384(secret) => {
-                let public = p384::public_key(&secret).map_err(|_| X509Error::BadPublicKey)?;
-                for (slot, byte) in bytes.iter_mut().zip(public) {
-                    *slot = byte;
+                let key = p384::PrivateKey::new(&secret).map_err(|_| X509Error::BadPublicKey)?;
+                for (slot, byte) in bytes.iter_mut().zip(key.public_key()) {
+                    *slot = *byte;
                 }
                 Ok((bytes, 97))
             }
@@ -213,23 +214,29 @@ impl TestKey {
                 Ok(writer.len())
             }
             TestKey::EcdsaSha256(secret) => {
-                let digest = Sha256::digest(body);
-                sign_ecdsa(&secret, digest.as_ref(), out)
+                let (r, s) = p256::PrivateKey::new(&secret)
+                    .and_then(|key| key.sign(body))
+                    .map_err(|_| X509Error::BadSignature)?;
+                encode_signature(&r, &s, out)
             }
             TestKey::EcdsaSha384(secret) => {
+                // A certificate may pair P-256 with SHA-384; the leftmost
+                // bytes of the digest are signed.
                 let digest = Sha384::digest(body);
                 let mut leftmost = [0u8; 32];
                 for (slot, byte) in leftmost.iter_mut().zip(digest.as_ref()) {
                     *slot = *byte;
                 }
-                sign_ecdsa(&secret, &leftmost, out)
+                let (r, s) = p256::PrivateKey::new(&secret)
+                    .and_then(|key| key.sign_digest(&leftmost))
+                    .map_err(|_| X509Error::BadSignature)?;
+                encode_signature(&r, &s, out)
             }
             TestKey::EcdsaP384Sha384(secret) => {
-                // SHA-384 is exactly as wide as the order, so the digest is
-                // the scalar and nothing is truncated or padded.
-                let digest = Sha384::digest(body);
-                let (r, s) = p384::sign(&secret, &digest).map_err(|_| X509Error::BadSignature)?;
-                write_signature(&r, &s, out)
+                let (r, s) = p384::PrivateKey::new(&secret)
+                    .and_then(|key| key.sign(body))
+                    .map_err(|_| X509Error::BadSignature)?;
+                encode_signature(&r, &s, out)
             }
             TestKey::Rsa(key, scheme) => sign_rsa(key, scheme, body, out),
         }
@@ -712,25 +719,6 @@ fn write_extension(
     }
     extension.value(0x04, value)?;
     writer.value(0x30, extension.written())
-}
-
-/// Signs a digest and writes the two integers as a sequence.
-fn sign_ecdsa(secret: &[u8; 32], digest: &[u8], out: &mut [u8]) -> Result<usize, X509Error> {
-    let digest: &[u8; 32] = digest.try_into().map_err(|_| X509Error::BadSignature)?;
-    let (r, s) = p256::sign(secret, digest).map_err(|_| X509Error::BadSignature)?;
-    write_signature(&r, &s, out)
-}
-
-/// Writes the two integers of an `ECDSA-Sig-Value` as a sequence.
-fn write_signature(r: &[u8], s: &[u8], out: &mut [u8]) -> Result<usize, X509Error> {
-    let mut buffer = [0u8; 112];
-    let mut fields = Writer::new(&mut buffer);
-    write_integer(&mut fields, r)?;
-    write_integer(&mut fields, s)?;
-
-    let mut writer = Writer::new(out);
-    writer.value(0x30, fields.written())?;
-    Ok(writer.len())
 }
 
 /// Writes an unsigned integer in the shortest form.

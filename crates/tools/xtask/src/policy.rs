@@ -1107,6 +1107,20 @@ pub(crate) const CRATES: &[Crate] = &[
     },
 ];
 
+/// The features that hold test data, doubles, and signers for test keys.
+/// A product build has none of them (document 5, section 5.4).
+pub(crate) const TEST_FEATURES: &[&str] = &[
+    "test-certificates",
+    "test-doubles",
+    "test-server",
+    "test-signing",
+    "test-strategies",
+];
+
+/// The one crate whose ordinary dependencies may enable [`TEST_FEATURES`]:
+/// it runs on the host and serves the tests.
+pub(crate) const TEST_FEATURE_USER: &str = "xtask";
+
 /// Crates every workspace crate may use as a dev-dependency.
 pub(crate) const DEV_DEPENDENCIES: &[&str] = &["test-support"];
 

@@ -999,8 +999,41 @@ done until every applicable item has a test. Items are added, never removed.
   change beyond them does not change the outcome and a change within them
   does.
 - Signing then verifying round-trips for generated Ed25519 keys, and a
-  modified message does not verify. With `test-signing`: the same round
-  trip for ECDSA, whose deterministic nonce matches the RFC 6979 example.
+  modified message does not verify.
+- `ecdsa::PrivateKey` over P-256 and P-384 (D-200), each test for both:
+  public key, nonce, `r`, and `s` of the vectors of RFC 6979, appendices
+  A.2.5 with SHA-256 and A.2.6 with SHA-384; the scalars 0, 1, 2, `n - 1`,
+  `n`, `n + 1`, and all ones at the constructor; the keys 1 and `n - 1`
+  against the generator and its negation; the digests 0, 1, `n - 1`, `n`,
+  `n + 1`, and all ones; the signer against the Jacobian multiplication and
+  the public field operations for generated keys and digests (property);
+  the complete formulas against the Jacobian ones, and `SecretElement`
+  against `Element` in all four moduli; a wrong `r`, a wrong `s`, a zero
+  component, and a wrong digest are refused and wiped. For P-256 alone, a digest whose first
+  nonce candidate lies above the order, found by search, so the rejection
+  loop runs; for P-384 the rate of `2^-194` rules such a digest out. Doc
+  tests hold that the key has no `Clone`, no `Debug`, and no `PartialEq`,
+  that a `SecretElement` compares with nothing and mixes with no `Element`,
+  and that no other crate implements `Suite`.
+- The discipline of the secret path (D-200) changes no result, so a test
+  reads the source, as for the barriers of `crypto-ct` (D-190): it lists
+  every line of `ecdsa.rs`, `nonce.rs`, `complete.rs`, and `secret.rs` that
+  decides, repeats, or indexes, and every line that wipes; a line more or
+  less fails. It pins the stack wipe of `ecdsa.rs`, `p384/ecdh.rs`, and
+  `x25519.rs`: its size, its place directly after the call, and that the
+  function called is not inlined. `secret.rs` names `crypto_bignum` in one
+  line, without its branching `montgomery`. A test of `crypto-bignum` pins
+  the body of `montgomery_secret` and refuses a decision or an index in the
+  functions under it; a test of `crypto-ct` pins the masked selections.
+- Gap: these tests know words and lines, not meaning. They do not find a
+  table or a branch behind a new function in another file, a value whose
+  time depends on an operand, such as a division, or a decision spelled
+  with none of the listed words. The arithmetic of `fe25519.rs`,
+  `scalar.rs`, and `ed25519.rs` is not listed.
+- Gap: no automated test looks at the compiled code. A branch the compiler
+  adds, a secret left in dead stack, and a secret left in a register are
+  found by the reviews of D-200 alone, which ran a trace emulator and a
+  stack scan outside this repository; reading a dead frame takes `unsafe`.
 
 ### 6.6.34 Random generator (`crypto-rng`)
 
@@ -1067,6 +1100,12 @@ done until every applicable item has a test. Items are added, never removed.
 - Signatures: each supported algorithm verifies a correct signature and
   rejects one over a modified `tbs`; an algorithm mismatch between the
   outer and inner fields is rejected.
+- `encode_signature`: a set high bit takes a zero byte, leading zeros go,
+  zero is one zero byte; the longest P-256 and P-384 encodings have the
+  stated lengths; the strict reader reads each encoding back; a short
+  buffer is refused and stays untouched, and a content above 127 bytes is
+  refused. A signature over the `CertificateVerify` content of RFC 8446,
+  section 4.4.3 passes `SubjectPublicKey::verify` for both curves.
 - Validity: `not_before` in the future, `not_after` in the past, and the
   exact boundary instants.
 - Chain: a two-link and a three-link chain verify; a broken issuer name

@@ -4,10 +4,20 @@
 //! P-256: the two moduli, the group, and ECDSA.
 
 use crate::error::EcError;
+use crate::p256::PrivateKey;
 use crate::p256::field::{Element, Order, Prime};
 use crate::p256::point::Point;
-use crate::p256::{public_key, sign};
 use crate::tests::{hex, unhex, unhex32};
+
+/// The public key of `secret`.
+fn public_key(secret: &[u8; 32]) -> Result<[u8; 65], EcError> {
+    PrivateKey::new(secret).map(|key| *key.public_key())
+}
+
+/// The signature of `digest` under `secret`.
+fn sign(secret: &[u8; 32], digest: &[u8; 32]) -> Result<([u8; 32], [u8; 32]), EcError> {
+    PrivateKey::new(secret)?.sign_digest(digest)
+}
 
 /// A small value as an element of the field.
 fn small(value: u8) -> Element<Prime> {

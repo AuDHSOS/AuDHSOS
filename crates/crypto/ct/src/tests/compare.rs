@@ -131,3 +131,31 @@ fn the_word_wide_swap_of_an_empty_pair_is_a_no_op() {
     ct_swap_u64(Choice::YES, &mut a, &mut b);
     assert_eq!(a, b);
 }
+
+/// A branch in a selection changes no answer; the guard reads the source,
+/// as the one for the barriers of `Choice` does (D-190).
+#[test]
+fn a_selection_and_an_exchange_stay_masked() {
+    let source = include_str!("../compare.rs");
+    for (masked, times) in [
+        ("-> u8 {\n    b ^ (choice.mask_u8() & (a ^ b))\n}", 1),
+        ("-> u32 {\n    b ^ (choice.mask_u32() & (a ^ b))\n}", 1),
+        ("-> u64 {\n    b ^ (choice.mask_u64() & (a ^ b))\n}", 1),
+        ("let difference = mask & (*left ^ *right);", 2),
+        ("*target ^= mask & (*target ^ *byte);", 1),
+    ] {
+        assert_eq!(source.matches(masked).count(), times, "{masked}");
+    }
+    let decisions: Vec<&str> = source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//"))
+        .filter(|line| {
+            ["if ", "match ", "while ", "is_true"]
+                .iter()
+                .any(|word| line.contains(word))
+        })
+        .collect();
+    // The lengths two slices are compared at, which are public.
+    assert_eq!(decisions, ["if a.len() != b.len() {"]);
+}

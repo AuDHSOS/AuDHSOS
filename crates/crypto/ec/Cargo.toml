@@ -3,7 +3,7 @@
 
 [package]
 name = "crypto-ec"
-description = "X25519, P-384 ECDH, Ed25519 signing and verification, and ECDSA over P-256 and P-384 verification"
+description = "X25519, P-384 ECDH, and signing and verification with Ed25519 and ECDSA over P-256 and P-384"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,8 +11,8 @@ authors.workspace = true
 rust-version.workspace = true
 
 [features]
-# ECDSA signing, for the test certificate builder. Ed25519 signing left
-# this feature with D-135 and is product surface.
+# `ecdsa::PrivateKey::sign_digest`, for a test certificate that pairs P-256
+# with SHA-384. The key and `sign` are product surface (D-200).
 test-signing = []
 
 [dependencies]

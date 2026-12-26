@@ -261,6 +261,16 @@ impl<'a> Connection<'a> {
         Ok(connection)
     }
 
+    /// The buffers, for the next connection.
+    #[must_use]
+    pub fn into_buffers(self) -> Buffers<'a> {
+        Buffers {
+            incoming: self.incoming,
+            outgoing: self.outgoing,
+            handshake: self.handshake,
+        }
+    }
+
     /// The protocol the server chose, if any.
     #[must_use]
     pub fn alpn(&self) -> Option<&[u8]> {

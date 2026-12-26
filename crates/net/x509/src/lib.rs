@@ -10,6 +10,7 @@ pub mod anchors;
 #[cfg(any(test, feature = "test-certificates"))]
 pub mod builder;
 pub mod certificate;
+pub mod ecdsa;
 pub mod error;
 pub mod name;
 pub mod oid;
@@ -20,6 +21,7 @@ pub mod test_keys;
 pub use algorithm::{SignatureAlgorithm, SubjectPublicKey};
 pub use anchors::Anchors;
 pub use certificate::{BasicConstraints, Certificate, DnsNames, GeneralNames, KeyUsage, Validity};
+pub use ecdsa::encode_signature;
 pub use error::X509Error;
 pub use name::{ServerName, matches};
 pub use path::{MAX_CHAIN, TrustAnchor, TrustAnchors, verify_chain};
